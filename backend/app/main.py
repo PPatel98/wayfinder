@@ -1,10 +1,15 @@
 from fastapi import FastAPI
 from pydantic import BaseModel, Field
-
+from fastapi.middleware.cors import CORSMiddleware
 from app.tutor import tutor_reply
 
 app = FastAPI(title="Wayfinder")
-
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 class Message(BaseModel):
     role: str  # "user" or "assistant"
