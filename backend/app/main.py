@@ -3,10 +3,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from datetime import date
+from datetime import date, datetime
 from app import models
 from app.db import Base, SessionLocal, engine
 from app.tutor import tutor_reply
+from app.summary import summarize_session
 
 app = FastAPI(title="Wayfinder")
 
@@ -42,6 +43,12 @@ class MessageRead(BaseModel):
     content: str
     model_config = ConfigDict(from_attributes=True)
 
+class SummaryRead(BaseModel):
+    id: int
+    homework_id: int
+    content: str
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
 
 class ChatResponse(BaseModel):
     reply: str
@@ -67,6 +74,7 @@ class HomeworkRead(HomeworkCreate):
     kid_id: int
     assigned_date: date
     model_config = ConfigDict(from_attributes=True)
+
 # ---------- Endpoints ----------
 
 
@@ -155,3 +163,44 @@ def list_messages(homework_id: int, db: Session = Depends(get_db)):
         .where(models.ChatMessage.homework_id == homework_id)
         .order_by(models.ChatMessage.id)
     ).all()
+
+@app.post("/homework/{homework_id}/summary", response_model=SummaryRead, status_code=201)
+def create_summary(homework_id: int, db: Session = Depends(get_db)):
+    hw = db.get(models.Homework, homework_id)
+    if hw is None:
+        raise HTTPException(status_code=404, detail="Homework not found")
+    kid = db.get(models.Kid, hw.kid_id)
+
+    history = db.scalars(
+        select(models.ChatMessage)
+        .where(models.ChatMessage.homework_id == hw.id)
+        .order_by(models.ChatMessage.id)
+    ).all()
+    if not history:
+        raise HTTPException(status_code=400, detail="No conversation yet for this homework")
+
+    content = summarize_session(
+        kid_name=kid.name,
+        age=kid.age,
+        grade=kid.grade,
+        homework_title=hw.title,
+        homework_details=hw.details,
+        messages=[{"role": m.role, "content": m.content} for m in history],
+    )
+    summary = models.Summary(homework_id=hw.id, content=content)
+    db.add(summary)
+    db.commit()
+    db.refresh(summary)
+    return summary
+
+
+@app.get("/homework/{homework_id}/summary", response_model=SummaryRead)
+def get_latest_summary(homework_id: int, db: Session = Depends(get_db)):
+    summary = db.scalars(
+        select(models.Summary)
+        .where(models.Summary.homework_id == homework_id)
+        .order_by(models.Summary.id.desc())
+    ).first()
+    if summary is None:
+        raise HTTPException(status_code=404, detail="No summary yet")
+    return summary

@@ -3,7 +3,7 @@ import anthropic
 
 load_dotenv()
 client = anthropic.Anthropic()
-
+MODEL = "claude-sonnet-5-5"
 
 def build_system_prompt(
     age: int,
@@ -41,7 +41,7 @@ def tutor_reply(
     homework_details: str | None,
 ) -> str:
     response = client.messages.create(
-        model="claude-sonnet-5-5",
+        model=MODEL,
         max_tokens=1024,
         system=build_system_prompt(age, name, grade, homework_title, homework_details),
         messages=messages,
