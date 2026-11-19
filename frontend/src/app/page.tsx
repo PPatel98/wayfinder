@@ -4,12 +4,14 @@ import { useEffect, useState } from "react";
 
 type Message = { role: "user" | "assistant"; content: string };
 type Kid = { id: number; name: string; age: number; grade: string | null };
+type Homework = { id: number; title: string; details: string | null };
 
 const API_URL = "http://localhost:8000";
 
 export default function Home() {
   const [kids, setKids] = useState<Kid[]>([]);
   const [kidId, setKidId] = useState<number | null>(null);
+  const [homework, setHomework] = useState<Homework | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -25,12 +27,39 @@ export default function Home() {
       .catch(() => {});
   }, []);
 
+  // Whenever the selected kid changes, load their newest homework and its saved chat
+  useEffect(() => {
+    if (kidId === null) return;
+    let cancelled = false;
+
+    async function load() {
+      const hwRes = await fetch(`${API_URL}/kids/${kidId}/homework`);
+      const hwList: Homework[] = await hwRes.json();
+      const hw = hwList[0] ?? null; // newest first
+
+      let saved: Message[] = [];
+      if (hw) {
+        const mRes = await fetch(`${API_URL}/homework/${hw.id}/messages`);
+        saved = await mRes.json();
+      }
+      if (!cancelled) {
+        setHomework(hw);
+        setMessages(saved);
+      }
+    }
+
+    load().catch(() => {});
+    return () => {
+      cancelled = true; // ignore results if the kid changed mid-request
+    };
+  }, [kidId]);
+
   async function send() {
     const text = input.trim();
-    if (!text || loading || kidId === null) return;
+    if (!text || loading || homework === null) return;
 
-    const next: Message[] = [...messages, { role: "user", content: text }];
-    setMessages(next);
+    const withUser: Message[] = [...messages, { role: "user", content: text }];
+    setMessages(withUser);
     setInput("");
     setLoading(true);
 
@@ -38,14 +67,14 @@ export default function Home() {
       const res = await fetch(`${API_URL}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: next, kid_id: kidId }),
+        body: JSON.stringify({ homework_id: homework.id, content: text }),
       });
       if (!res.ok) throw new Error("Request failed");
       const data = await res.json();
-      setMessages([...next, { role: "assistant", content: data.reply }]);
+      setMessages([...withUser, { role: "assistant", content: data.reply }]);
     } catch {
       setMessages([
-        ...next,
+        ...withUser,
         { role: "assistant", content: "Something went wrong. Please try again." },
       ]);
     } finally {
@@ -55,14 +84,15 @@ export default function Home() {
 
   return (
     <main className="mx-auto flex h-screen max-w-2xl flex-col p-4">
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-3 flex items-center justify-between">
         <h1 className="text-2xl font-bold">Wayfinder</h1>
         {kids.length > 0 && (
           <select
             value={kidId ?? ""}
             onChange={(e) => {
               setKidId(Number(e.target.value));
-              setMessages([]); // new kid, fresh conversation
+              setHomework(null);
+              setMessages([]);
             }}
             className="rounded border border-gray-400 bg-white p-1 text-black"
           >
@@ -78,6 +108,19 @@ export default function Home() {
       {kids.length === 0 && (
         <p className="text-gray-500">
           No kid profiles yet. Create one at http://localhost:8000/docs (POST /kids).
+        </p>
+      )}
+
+      {kids.length > 0 && homework && (
+        <div className="mb-3 rounded border border-gray-500 p-2 text-sm">
+          <span className="font-semibold">Today&apos;s homework:</span> {homework.title}
+        </div>
+      )}
+
+      {kids.length > 0 && !homework && (
+        <p className="text-gray-500">
+          No homework yet for this kid. Add some at http://localhost:8000/docs
+          (POST /kids/&#123;kid_id&#125;/homework).
         </p>
       )}
 
@@ -111,7 +154,7 @@ export default function Home() {
         />
         <button
           type="submit"
-          disabled={loading || kidId === null}
+          disabled={loading || homework === null}
           className="rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-50"
         >
           Send
