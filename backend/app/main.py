@@ -1,9 +1,9 @@
 from fastapi import FastAPI
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.tutor import tutor_reply
 
-app = FastAPI(title="Homework Helper")
+app = FastAPI(title="Wayfinder")
 
 
 class Message(BaseModel):
@@ -13,6 +13,9 @@ class Message(BaseModel):
 
 class ChatRequest(BaseModel):
     messages: list[Message]
+    age: int = Field(ge=4, le=18)
+    name: str | None = None
+    grade: str | None = None
 
 
 class ChatResponse(BaseModel):
@@ -26,5 +29,10 @@ def health():
 
 @app.post("/chat", response_model=ChatResponse)
 def chat(req: ChatRequest):
-    reply = tutor_reply([m.model_dump() for m in req.messages])
+    reply = tutor_reply(
+        [m.model_dump() for m in req.messages],
+        age=req.age,
+        name=req.name,
+        grade=req.grade,
+    )
     return {"reply": reply}
