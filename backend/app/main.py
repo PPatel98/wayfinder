@@ -31,14 +31,16 @@ def get_db():
 # ---------- Schemas (the JSON shapes) ----------
 
 
-class Message(BaseModel):
-    role: str  # "user" or "assistant"
-    content: str
-
-
 class ChatRequest(BaseModel):
-    messages: list[Message]
-    kid_id: int
+    homework_id: int
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class MessageRead(BaseModel):
+    id: int
+    role: str
+    content: str
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ChatResponse(BaseModel):
@@ -116,13 +118,40 @@ def list_homework(kid_id: int, db: Session = Depends(get_db)):
 
 @app.post("/chat", response_model=ChatResponse)
 def chat(req: ChatRequest, db: Session = Depends(get_db)):
-    kid = db.get(models.Kid, req.kid_id)
-    if kid is None:
-        raise HTTPException(status_code=404, detail="Kid not found")
+    hw = db.get(models.Homework, req.homework_id)
+    if hw is None:
+        raise HTTPException(status_code=404, detail="Homework not found")
+    kid = db.get(models.Kid, hw.kid_id)
+
+    # Save the kid's message first
+    db.add(models.ChatMessage(homework_id=hw.id, role="user", content=req.content))
+    db.commit()
+
+    # Rebuild the full conversation from the database
+    history = db.scalars(
+        select(models.ChatMessage)
+        .where(models.ChatMessage.homework_id == hw.id)
+        .order_by(models.ChatMessage.id)
+    ).all()
+
     reply = tutor_reply(
-        [m.model_dump() for m in req.messages],
+        [{"role": m.role, "content": m.content} for m in history],
         age=kid.age,
         name=kid.name,
         grade=kid.grade,
+        homework_title=hw.title,
+        homework_details=hw.details,
     )
+
+    db.add(models.ChatMessage(homework_id=hw.id, role="assistant", content=reply))
+    db.commit()
     return {"reply": reply}
+
+
+@app.get("/homework/{homework_id}/messages", response_model=list[MessageRead])
+def list_messages(homework_id: int, db: Session = Depends(get_db)):
+    return db.scalars(
+        select(models.ChatMessage)
+        .where(models.ChatMessage.homework_id == homework_id)
+        .order_by(models.ChatMessage.id)
+    ).all()
