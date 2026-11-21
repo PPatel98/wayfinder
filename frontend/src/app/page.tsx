@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 
 type Message = { role: "user" | "assistant"; content: string };
 type Kid = { id: number; name: string; age: number; grade: string | null };
@@ -85,7 +86,12 @@ export default function Home() {
   return (
     <main className="mx-auto flex h-screen max-w-2xl flex-col p-4">
       <div className="mb-3 flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Wayfinder</h1>
+        <div className="flex items-baseline gap-4">
+          <h1 className="text-2xl font-bold">Wayfinder</h1>
+          <Link href="/parent" className="text-sm underline">
+            Parent page
+          </Link>
+        </div>
         {kids.length > 0 && (
           <select
             value={kidId ?? ""}
