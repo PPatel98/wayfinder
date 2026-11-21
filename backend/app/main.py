@@ -13,8 +13,6 @@ from zoneinfo import ZoneInfo
 app = FastAPI(title="Wayfinder")
 APP_TIMEZONE = ZoneInfo("America/New_York")  # fallback when the caller sends no date
 
-Base.metadata.create_all(bind=engine)  # creates missing tables at startup
-
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000"],
