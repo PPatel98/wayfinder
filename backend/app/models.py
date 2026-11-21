@@ -5,11 +5,20 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
 
+class Parent(Base):
+    __tablename__ = "parents"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    clerk_user_id: Mapped[str] = mapped_column(String, unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
 class Kid(Base):
     __tablename__ = "kids"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("parents.id"), index=True)
     name: Mapped[str] = mapped_column(String(100))
     age: Mapped[int]
     grade: Mapped[str | None] = mapped_column(String(20))
@@ -50,3 +59,4 @@ class Summary(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+

@@ -2,26 +2,28 @@
 
 import { useEffect, useState } from "react";
 
-import { API_URL, Homework, Summary } from "@/lib/api";
+import { Homework, Summary, useApiFetch } from "@/lib/api";
 
 export default function HomeworkCard({ hw }: { hw: Homework }) {
+  const { apiFetch, ready } = useApiFetch();
   const [summary, setSummary] = useState<Summary | null>(null);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
 
   // Load the newest saved summary, if there is one
   useEffect(() => {
-    fetch(`${API_URL}/homework/${hw.id}/summary`)
+    if (!ready) return;
+    apiFetch(`/homework/${hw.id}/summary`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data: Summary | null) => setSummary(data))
       .catch(() => {});
-  }, [hw.id]);
+  }, [hw.id, apiFetch, ready]);
 
   async function generate() {
     setLoading(true);
     setMessage("");
     try {
-      const res = await fetch(`${API_URL}/homework/${hw.id}/summary`, {
+      const res = await apiFetch(`/homework/${hw.id}/summary`, {
         method: "POST",
       });
       if (res.status === 400) {

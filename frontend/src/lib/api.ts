@@ -1,4 +1,27 @@
+import { useCallback, useEffect, useRef } from "react";
+import { useAuth } from "@clerk/nextjs";
+
 export const API_URL = "http://localhost:8000";
+
+// Use in any client component: apiFetch("/kids") sends the login token automatically.
+// `ready` is true once Clerk has loaded and the user is signed in; wait for it before fetching.
+export function useApiFetch() {
+  const { getToken, isLoaded, isSignedIn } = useAuth();
+  const getTokenRef = useRef(getToken);
+  useEffect(() => {
+    getTokenRef.current = getToken;
+  }, [getToken]);
+
+  const apiFetch = useCallback(async (path: string, init: RequestInit = {}) => {
+    const token = await getTokenRef.current();
+    return fetch(`${API_URL}${path}`, {
+      ...init,
+      headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}` },
+    });
+  }, []);
+
+  return { apiFetch, ready: Boolean(isLoaded && isSignedIn) };
+}
 
 export type Kid = {
   id: number;

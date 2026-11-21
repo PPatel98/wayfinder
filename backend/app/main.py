@@ -9,9 +9,12 @@ from app.db import Base, SessionLocal, engine
 from app.tutor import tutor_reply
 from app.summary import summarize_session
 from zoneinfo import ZoneInfo
+from app.auth import require_user
+from app.models import ChatMessage, Homework, Kid, Parent, Summary
 
 app = FastAPI(title="Wayfinder")
 APP_TIMEZONE = ZoneInfo("America/New_York")  # fallback when the caller sends no date
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -28,6 +31,21 @@ def get_db():
     finally:
         db.close()
 
+def get_current_parent(
+    clerk_user_id: str = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> Parent:
+    parent = db.query(Parent).filter(Parent.clerk_user_id == clerk_user_id).first()
+    if parent is None:
+        parent = Parent(clerk_user_id=clerk_user_id)
+        db.add(parent)
+        db.commit()
+        db.refresh(parent)
+    return parent
+
+@app.get("/me")
+def me(parent: Parent = Depends(get_current_parent)):
+    return {"parent_id": parent.id, "clerk_user_id": parent.clerk_user_id}
 
 # ---------- Schemas (the JSON shapes) ----------
 
@@ -75,6 +93,25 @@ class HomeworkRead(HomeworkCreate):
     assigned_date: date
     model_config = ConfigDict(from_attributes=True)
 
+def get_owned_kid(db: Session, kid_id: int, parent: Parent) -> models.Kid:
+    kid = db.scalars(
+        select(models.Kid).where(models.Kid.id == kid_id, models.Kid.parent_id == parent.id)
+    ).first()
+    if kid is None:
+        raise HTTPException(status_code=404, detail="Kid not found")
+    return kid
+
+
+def get_owned_homework(db: Session, homework_id: int, parent: Parent) -> models.Homework:
+    hw = db.scalars(
+        select(models.Homework)
+        .join(models.Kid, models.Homework.kid_id == models.Kid.id)
+        .where(models.Homework.id == homework_id, models.Kid.parent_id == parent.id)
+    ).first()
+    if hw is None:
+        raise HTTPException(status_code=404, detail="Homework not found")
+    return hw
+
 # ---------- Endpoints ----------
 
 
@@ -84,8 +121,12 @@ def health():
 
 
 @app.post("/kids", response_model=KidRead, status_code=201)
-def create_kid(data: KidCreate, db: Session = Depends(get_db)):
-    kid = models.Kid(**data.model_dump())
+def create_kid(
+    data: KidCreate,
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    kid = models.Kid(**data.model_dump(), parent_id=parent.id)
     db.add(kid)
     db.commit()
     db.refresh(kid)  # reloads the row so we get the new id
@@ -93,21 +134,34 @@ def create_kid(data: KidCreate, db: Session = Depends(get_db)):
 
 
 @app.get("/kids", response_model=list[KidRead])
-def list_kids(db: Session = Depends(get_db)):
-    return db.scalars(select(models.Kid).order_by(models.Kid.id)).all()
+def list_kids(
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    return db.scalars(
+        select(models.Kid)
+        .where(models.Kid.parent_id == parent.id)
+        .order_by(models.Kid.id)
+    ).all()
 
 
 @app.get("/kids/{kid_id}", response_model=KidRead)
-def get_kid(kid_id: int, db: Session = Depends(get_db)):
-    kid = db.get(models.Kid, kid_id)
-    if kid is None:
-        raise HTTPException(status_code=404, detail="Kid not found")
-    return kid
+def get_kid(
+    kid_id: int,
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    return get_owned_kid(db, kid_id, parent)
+
 
 @app.post("/kids/{kid_id}/homework", response_model=HomeworkRead, status_code=201)
-def create_homework(kid_id: int, data: HomeworkCreate, db: Session = Depends(get_db)):
-    if db.get(models.Kid, kid_id) is None:
-        raise HTTPException(status_code=404, detail="Kid not found")
+def create_homework(
+    kid_id: int,
+    data: HomeworkCreate,
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    get_owned_kid(db, kid_id, parent)
     values = data.model_dump()
     if values["assigned_date"] is None:
         values["assigned_date"] = datetime.now(APP_TIMEZONE).date()
@@ -119,7 +173,12 @@ def create_homework(kid_id: int, data: HomeworkCreate, db: Session = Depends(get
 
 
 @app.get("/kids/{kid_id}/homework", response_model=list[HomeworkRead])
-def list_homework(kid_id: int, db: Session = Depends(get_db)):
+def list_homework(
+    kid_id: int,
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    get_owned_kid(db, kid_id, parent)
     query = (
         select(models.Homework)
         .where(models.Homework.kid_id == kid_id)
@@ -127,11 +186,14 @@ def list_homework(kid_id: int, db: Session = Depends(get_db)):
     )
     return db.scalars(query).all()
 
+
 @app.post("/chat", response_model=ChatResponse)
-def chat(req: ChatRequest, db: Session = Depends(get_db)):
-    hw = db.get(models.Homework, req.homework_id)
-    if hw is None:
-        raise HTTPException(status_code=404, detail="Homework not found")
+def chat(
+    req: ChatRequest,
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    hw = get_owned_homework(db, req.homework_id, parent)
     kid = db.get(models.Kid, hw.kid_id)
 
     # Save the kid's message first
@@ -160,18 +222,26 @@ def chat(req: ChatRequest, db: Session = Depends(get_db)):
 
 
 @app.get("/homework/{homework_id}/messages", response_model=list[MessageRead])
-def list_messages(homework_id: int, db: Session = Depends(get_db)):
+def list_messages(
+    homework_id: int,
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    get_owned_homework(db, homework_id, parent)
     return db.scalars(
         select(models.ChatMessage)
         .where(models.ChatMessage.homework_id == homework_id)
         .order_by(models.ChatMessage.id)
     ).all()
 
+
 @app.post("/homework/{homework_id}/summary", response_model=SummaryRead, status_code=201)
-def create_summary(homework_id: int, db: Session = Depends(get_db)):
-    hw = db.get(models.Homework, homework_id)
-    if hw is None:
-        raise HTTPException(status_code=404, detail="Homework not found")
+def create_summary(
+    homework_id: int,
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    hw = get_owned_homework(db, homework_id, parent)
     kid = db.get(models.Kid, hw.kid_id)
 
     history = db.scalars(
@@ -198,7 +268,12 @@ def create_summary(homework_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/homework/{homework_id}/summary", response_model=SummaryRead)
-def get_latest_summary(homework_id: int, db: Session = Depends(get_db)):
+def get_latest_summary(
+    homework_id: int,
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    get_owned_homework(db, homework_id, parent)
     summary = db.scalars(
         select(models.Summary)
         .where(models.Summary.homework_id == homework_id)

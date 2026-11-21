@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import HomeworkCard from "@/components/HomeworkCard";
-import { API_URL, Homework, Kid, todayLocal } from "@/lib/api";
+import { Homework, Kid, todayLocal, useApiFetch } from "@/lib/api";
 
 const inputClass =
   "rounded border border-gray-400 bg-white p-2 text-black placeholder-gray-500";
 const buttonClass = "rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-50";
 
 export default function ParentPage() {
+  const { apiFetch, ready } = useApiFetch();
   const [kids, setKids] = useState<Kid[]>([]);
   const [kidId, setKidId] = useState<number | null>(null);
   const [homework, setHomework] = useState<Homework[]>([]);
@@ -24,31 +25,38 @@ export default function ParentPage() {
   const [title, setTitle] = useState("");
   const [details, setDetails] = useState("");
 
-  // Load kids once when the page opens
+  // Load kids once when the page opens and the login is ready
   useEffect(() => {
-    fetch(`${API_URL}/kids`)
-      .then((res) => res.json())
+    if (!ready) return;
+    apiFetch("/kids")
+      .then((res) => {
+        if (!res.ok) throw new Error("failed");
+        return res.json();
+      })
       .then((data: Kid[]) => {
         setKids(data);
         if (data.length > 0) setKidId(data[0].id);
       })
       .catch(() => setError("Could not reach the backend."));
-  }, []);
+  }, [apiFetch, ready]);
 
   // Load homework whenever the selected kid changes
   useEffect(() => {
-    if (kidId === null) return;
-    fetch(`${API_URL}/kids/${kidId}/homework`)
-      .then((res) => res.json())
+    if (kidId === null || !ready) return;
+    apiFetch(`/kids/${kidId}/homework`)
+      .then((res) => {
+        if (!res.ok) throw new Error("failed");
+        return res.json();
+      })
       .then((data: Homework[]) => setHomework(data))
       .catch(() => setError("Could not load homework."));
-  }, [kidId]);
+  }, [kidId, apiFetch, ready]);
 
   async function createKid(e: FormEvent) {
     e.preventDefault();
     setError("");
     try {
-      const res = await fetch(`${API_URL}/kids`, {
+      const res = await apiFetch("/kids", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -75,10 +83,10 @@ export default function ParentPage() {
     if (kidId === null) return;
     setError("");
     try {
-      const res = await fetch(`${API_URL}/kids/${kidId}/homework`, {
+      const res = await apiFetch(`/kids/${kidId}/homework`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
+        body: JSON.stringify({
           title: title.trim(),
           details: details.trim() || null,
           assigned_date: todayLocal(),
@@ -104,7 +112,6 @@ export default function ParentPage() {
           Kid chat
         </Link>
       </div>
-
       {error && <p className="text-red-500">{error}</p>}
 
       <section>
@@ -186,10 +193,10 @@ export default function ParentPage() {
             <ul className="space-y-2">
               {homework.map((hw) => (
                 <HomeworkCard key={hw.id} hw={hw} />
-                ))}
+              ))}
               {homework.length === 0 && (
                 <li className="text-gray-500">No homework posted yet.</li>
-                )}
+              )}
             </ul>
           </>
         )}

@@ -2,14 +2,14 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useApiFetch } from "@/lib/api";
 
 type Message = { role: "user" | "assistant"; content: string };
 type Kid = { id: number; name: string; age: number; grade: string | null };
 type Homework = { id: number; title: string; details: string | null };
 
-const API_URL = "http://localhost:8000";
-
 export default function Home() {
+  const { apiFetch, ready } = useApiFetch();
   const [kids, setKids] = useState<Kid[]>([]);
   const [kidId, setKidId] = useState<number | null>(null);
   const [homework, setHomework] = useState<Homework | null>(null);
@@ -17,30 +17,34 @@ export default function Home() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
 
-  // Load the kid list once, when the page first opens
+  // Load the kid list once, when the page first opens and the login is ready
   useEffect(() => {
-    fetch(`${API_URL}/kids`)
-      .then((res) => res.json())
+    if (!ready) return;
+    apiFetch("/kids")
+      .then((res) => {
+        if (!res.ok) throw new Error("failed");
+        return res.json();
+      })
       .then((data: Kid[]) => {
         setKids(data);
         if (data.length > 0) setKidId(data[0].id);
       })
       .catch(() => {});
-  }, []);
+  }, [apiFetch, ready]);
 
   // Whenever the selected kid changes, load their newest homework and its saved chat
   useEffect(() => {
-    if (kidId === null) return;
+    if (kidId === null || !ready) return;
     let cancelled = false;
 
     async function load() {
-      const hwRes = await fetch(`${API_URL}/kids/${kidId}/homework`);
+      const hwRes = await apiFetch(`/kids/${kidId}/homework`);
       const hwList: Homework[] = await hwRes.json();
       const hw = hwList[0] ?? null; // newest first
 
       let saved: Message[] = [];
       if (hw) {
-        const mRes = await fetch(`${API_URL}/homework/${hw.id}/messages`);
+        const mRes = await apiFetch(`/homework/${hw.id}/messages`);
         saved = await mRes.json();
       }
       if (!cancelled) {
@@ -53,7 +57,7 @@ export default function Home() {
     return () => {
       cancelled = true; // ignore results if the kid changed mid-request
     };
-  }, [kidId]);
+  }, [kidId, apiFetch, ready]);
 
   async function send() {
     const text = input.trim();
@@ -65,7 +69,7 @@ export default function Home() {
     setLoading(true);
 
     try {
-      const res = await fetch(`${API_URL}/chat`, {
+      const res = await apiFetch("/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ homework_id: homework.id, content: text }),
@@ -113,7 +117,7 @@ export default function Home() {
 
       {kids.length === 0 && (
         <p className="text-gray-500">
-          No kid profiles yet. Create one at http://localhost:8000/docs (POST /kids).
+          No kid profiles yet. Add one on the Parent page.
         </p>
       )}
 
@@ -125,8 +129,7 @@ export default function Home() {
 
       {kids.length > 0 && !homework && (
         <p className="text-gray-500">
-          No homework yet for this kid. Add some at http://localhost:8000/docs
-          (POST /kids/&#123;kid_id&#125;/homework).
+          No homework yet for this kid. Add some on the Parent page.
         </p>
       )}
 
