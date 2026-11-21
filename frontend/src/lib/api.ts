@@ -13,3 +13,10 @@ export type Homework = {
   details: string | null;
   assigned_date: string;
 };
+
+export type Summary = {
+  id: number;
+  homework_id: number;
+  content: string;
+  created_at: string;
+};

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
-
+import HomeworkCard from "@/components/HomeworkCard";
 import { API_URL, Homework, Kid } from "@/lib/api";
 
 const inputClass =
@@ -181,15 +181,11 @@ export default function ParentPage() {
 
             <ul className="space-y-2">
               {homework.map((hw) => (
-                <li key={hw.id} className="rounded border border-gray-500 p-2">
-                  <p className="font-semibold">{hw.title}</p>
-                  <p className="text-sm text-gray-500">{hw.assigned_date}</p>
-                  {hw.details && <p className="mt-1 text-sm">{hw.details}</p>}
-                </li>
-              ))}
+                <HomeworkCard key={hw.id} hw={hw} />
+                ))}
               {homework.length === 0 && (
-                <p className="text-gray-500">No homework posted yet.</p>
-              )}
+                <li className="text-gray-500">No homework posted yet.</li>
+                )}
             </ul>
           </>
         )}
