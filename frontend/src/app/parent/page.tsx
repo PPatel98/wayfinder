@@ -108,7 +108,7 @@ export default function ParentPage() {
     <main className="mx-auto max-w-2xl space-y-8 p-4">
       <div className="flex items-baseline justify-between">
         <h1 className="text-2xl font-bold">Wayfinder: Parent</h1>
-        <Link href="/" className="text-sm underline">
+        <Link href="/kid" className="text-sm underline">
           Kid chat
         </Link>
       </div>
