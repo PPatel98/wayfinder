@@ -20,3 +20,12 @@ export type Summary = {
   content: string;
   created_at: string;
 };
+
+// Today's date in the browser's own timezone, as YYYY-MM-DD.
+// (Not toISOString(): that converts to UTC, which is the bug we are fixing.)
+export function todayLocal(): string {
+  const d = new Date();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${month}-${day}`;
+}

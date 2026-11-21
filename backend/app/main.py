@@ -8,8 +8,10 @@ from app import models
 from app.db import Base, SessionLocal, engine
 from app.tutor import tutor_reply
 from app.summary import summarize_session
+from zoneinfo import ZoneInfo
 
 app = FastAPI(title="Wayfinder")
+APP_TIMEZONE = ZoneInfo("America/New_York")  # fallback when the caller sends no date
 
 Base.metadata.create_all(bind=engine)  # creates missing tables at startup
 
@@ -67,7 +69,7 @@ class KidRead(KidCreate):
 class HomeworkCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     details: str | None = None
-
+    assigned_date: date | None = None  # optional; defaults to today in APP_TIMEZONE
 
 class HomeworkRead(HomeworkCreate):
     id: int
@@ -108,7 +110,10 @@ def get_kid(kid_id: int, db: Session = Depends(get_db)):
 def create_homework(kid_id: int, data: HomeworkCreate, db: Session = Depends(get_db)):
     if db.get(models.Kid, kid_id) is None:
         raise HTTPException(status_code=404, detail="Kid not found")
-    hw = models.Homework(kid_id=kid_id, **data.model_dump())
+    values = data.model_dump()
+    if values["assigned_date"] is None:
+        values["assigned_date"] = datetime.now(APP_TIMEZONE).date()
+    hw = models.Homework(kid_id=kid_id, **values)
     db.add(hw)
     db.commit()
     db.refresh(hw)

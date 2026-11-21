@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import HomeworkCard from "@/components/HomeworkCard";
-import { API_URL, Homework, Kid } from "@/lib/api";
+import { API_URL, Homework, Kid, todayLocal } from "@/lib/api";
 
 const inputClass =
   "rounded border border-gray-400 bg-white p-2 text-black placeholder-gray-500";
@@ -78,7 +78,11 @@ export default function ParentPage() {
       const res = await fetch(`${API_URL}/kids/${kidId}/homework`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: title.trim(), details: details.trim() || null }),
+                body: JSON.stringify({
+          title: title.trim(),
+          details: details.trim() || null,
+          assigned_date: todayLocal(),
+        }),
       });
       if (!res.ok) throw new Error("bad request");
       const hw: Homework = await res.json();
