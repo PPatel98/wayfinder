@@ -9,7 +9,11 @@ SUMMARY_SYSTEM = (
     "What they worked on / What went well / Where they struggled / "
     "Suggested next step. Keep it under 150 words. Only use what is in the "
     "conversation and do not invent details. If the tutor gave away a final "
-    "answer directly, mention it."
+    "answer directly, mention it. "
+    "The parent did not see the chat, so briefly explain any math or school term "
+    "you mention, and never refer to an example or analogy without describing it. "
+    "Make the suggested next step something the parent can do in five minutes, "
+    "such as one question to ask the child."
 )
 
 
