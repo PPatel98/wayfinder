@@ -9,6 +9,7 @@ class Parent(Base):
     __tablename__ = "parents"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    pin_hash: Mapped[str | None] = mapped_column(String, nullable=True)
     clerk_user_id: Mapped[str] = mapped_column(String, unique=True, index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

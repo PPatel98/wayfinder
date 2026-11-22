@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { useAuth } from "@clerk/nextjs";
 
 export const API_URL = "http://localhost:8000";
+export const KID_MODE_KEY = "wayfinder_kid_mode";
 
 // Use in any client component: apiFetch("/kids") sends the login token automatically.
 // `ready` is true once Clerk has loaded and the user is signed in; wait for it before fetching.

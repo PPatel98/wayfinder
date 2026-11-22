@@ -1,43 +1,49 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
-import { useApiFetch } from "@/lib/api";
+import { useRouter } from "next/navigation";
+import { KID_MODE_KEY, useApiFetch } from "@/lib/api";
 
 type Message = { role: "user" | "assistant"; content: string };
 type Kid = { id: number; name: string; age: number; grade: string | null };
 type Homework = { id: number; title: string; details: string | null };
 
-export default function Home() {
+export default function KidPage() {
+  const router = useRouter();
   const { apiFetch, ready } = useApiFetch();
-  const [kids, setKids] = useState<Kid[]>([]);
   const [kidId, setKidId] = useState<number | null>(null);
+  const [kid, setKid] = useState<Kid | null>(null);
   const [homework, setHomework] = useState<Homework | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
 
-  // Load the kid list once, when the page first opens and the login is ready
-  useEffect(() => {
-    if (!ready) return;
-    apiFetch("/kids")
-      .then((res) => {
-        if (!res.ok) throw new Error("failed");
-        return res.json();
-      })
-      .then((data: Kid[]) => {
-        setKids(data);
-        if (data.length > 0) setKidId(data[0].id);
-      })
-      .catch(() => {});
-  }, [apiFetch, ready]);
+  // Parent exit
+  const [exiting, setExiting] = useState(false);
+  const [pin, setPin] = useState("");
+  const [pinError, setPinError] = useState("");
 
-  // Whenever the selected kid changes, load their newest homework and its saved chat
+  // Kid mode must be on, otherwise go back to the parent page
+  useEffect(() => {
+    const stored = localStorage.getItem(KID_MODE_KEY);
+    if (!stored) router.replace("/parent");
+    else setKidId(Number(stored));
+  }, [router]);
+
+  // Load the kid, then their newest homework and saved chat
   useEffect(() => {
     if (kidId === null || !ready) return;
     let cancelled = false;
 
     async function load() {
+      const kRes = await apiFetch(`/kids/${kidId}`);
+      if (!kRes.ok) {
+        localStorage.removeItem(KID_MODE_KEY);
+        router.replace("/parent");
+        return;
+      }
+      const k: Kid = await kRes.json();
+
       const hwRes = await apiFetch(`/kids/${kidId}/homework`);
       const hwList: Homework[] = await hwRes.json();
       const hw = hwList[0] ?? null; // newest first
@@ -48,6 +54,7 @@ export default function Home() {
         saved = await mRes.json();
       }
       if (!cancelled) {
+        setKid(k);
         setHomework(hw);
         setMessages(saved);
       }
@@ -55,9 +62,9 @@ export default function Home() {
 
     load().catch(() => {});
     return () => {
-      cancelled = true; // ignore results if the kid changed mid-request
+      cancelled = true;
     };
-  }, [kidId, apiFetch, ready]);
+  }, [kidId, apiFetch, ready, router]);
 
   async function send() {
     const text = input.trim();
@@ -87,50 +94,82 @@ export default function Home() {
     }
   }
 
+  async function exitKidMode(e: React.FormEvent) {
+    e.preventDefault();
+    setPinError("");
+    try {
+      const res = await apiFetch("/parent/pin/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin }),
+      });
+      const data = res.ok ? await res.json() : null;
+      if (data?.ok) {
+        localStorage.removeItem(KID_MODE_KEY);
+        router.replace("/parent");
+      } else {
+        setPinError("Wrong PIN");
+        setPin("");
+      }
+    } catch {
+      setPinError("Could not check the PIN");
+    }
+  }
+
   return (
     <main className="mx-auto flex h-screen max-w-2xl flex-col p-4">
       <div className="mb-3 flex items-center justify-between">
-        <div className="flex items-baseline gap-4">
-          <h1 className="text-2xl font-bold">Wayfinder</h1>
-          <Link href="/parent" className="text-sm underline">
-            Parent page
-          </Link>
-        </div>
-        {kids.length > 0 && (
-          <select
-            value={kidId ?? ""}
-            onChange={(e) => {
-              setKidId(Number(e.target.value));
-              setHomework(null);
-              setMessages([]);
-            }}
-            className="rounded border border-gray-400 bg-white p-1 text-black"
+        <h1 className="text-2xl font-bold">
+          {kid ? `Hi, ${kid.name}!` : "Wayfinder"}
+        </h1>
+        {!exiting && (
+          <button
+            onClick={() => setExiting(true)}
+            className="text-sm text-gray-500 underline"
           >
-            {kids.map((k) => (
-              <option key={k.id} value={k.id}>
-                {k.name}
-              </option>
-            ))}
-          </select>
+            Parent exit
+          </button>
         )}
       </div>
 
-      {kids.length === 0 && (
-        <p className="text-gray-500">
-          No kid profiles yet. Add one on the Parent page.
-        </p>
+      {exiting && (
+        <form onSubmit={exitKidMode} className="mb-3 flex items-center gap-2">
+          <input
+            value={pin}
+            onChange={(e) => setPin(e.target.value)}
+            type="password"
+            inputMode="numeric"
+            maxLength={4}
+            placeholder="Parent PIN"
+            autoFocus
+            className="w-32 rounded border border-gray-400 bg-white p-2 text-black placeholder-gray-500"
+          />
+          <button type="submit" className="rounded bg-blue-600 px-3 py-2 text-white">
+            Exit
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setExiting(false);
+              setPin("");
+              setPinError("");
+            }}
+            className="text-sm underline"
+          >
+            Cancel
+          </button>
+          {pinError && <span className="text-sm text-red-500">{pinError}</span>}
+        </form>
       )}
 
-      {kids.length > 0 && homework && (
+      {kid && homework && (
         <div className="mb-3 rounded border border-gray-500 p-2 text-sm">
           <span className="font-semibold">Today&apos;s homework:</span> {homework.title}
         </div>
       )}
 
-      {kids.length > 0 && !homework && (
-        <p className="text-gray-500">
-          No homework yet for this kid. Add some on the Parent page.
-        </p>
+      {kid && !homework && (
+        <p className="text-gray-500">No homework yet. Ask a parent to add some.</p>
       )}
 
       <div className="flex-1 space-y-3 overflow-y-auto">

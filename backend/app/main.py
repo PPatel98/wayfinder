@@ -1,16 +1,21 @@
+import hashlib
+import hmac
+import os
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from datetime import date, datetime
+
 from app import models
-from app.db import Base, SessionLocal, engine
-from app.tutor import tutor_reply
-from app.summary import summarize_session
-from zoneinfo import ZoneInfo
 from app.auth import require_user
+from app.db import Base, SessionLocal, engine
 from app.models import ChatMessage, Homework, Kid, Parent, Summary
+from app.summary import summarize_session
+from app.tutor import tutor_reply
 
 app = FastAPI(title="Wayfinder")
 APP_TIMEZONE = ZoneInfo("America/New_York")  # fallback when the caller sends no date
@@ -31,6 +36,7 @@ def get_db():
     finally:
         db.close()
 
+
 def get_current_parent(
     clerk_user_id: str = Depends(require_user),
     db: Session = Depends(get_db),
@@ -43,9 +49,58 @@ def get_current_parent(
         db.refresh(parent)
     return parent
 
+
 @app.get("/me")
 def me(parent: Parent = Depends(get_current_parent)):
     return {"parent_id": parent.id, "clerk_user_id": parent.clerk_user_id}
+
+
+# ---------- Parent PIN ----------
+
+
+class PinSet(BaseModel):
+    pin: str = Field(pattern=r"^\d{4}$")
+    current_pin: str | None = None  # required when changing an existing PIN
+
+
+class PinCheck(BaseModel):
+    pin: str = Field(min_length=1, max_length=20)
+
+
+def _hash_pin(pin: str, salt: bytes) -> str:
+    return hashlib.scrypt(pin.encode(), salt=salt, n=2**14, r=8, p=1).hex()
+
+
+def _pin_matches(parent: Parent, pin: str) -> bool:
+    if not parent.pin_hash:
+        return False
+    salt_hex, hash_hex = parent.pin_hash.split("$")
+    return hmac.compare_digest(_hash_pin(pin, bytes.fromhex(salt_hex)), hash_hex)
+
+
+@app.get("/parent/pin")
+def pin_status(parent: Parent = Depends(get_current_parent)):
+    return {"has_pin": parent.pin_hash is not None}
+
+
+@app.put("/parent/pin")
+def set_pin(
+    data: PinSet,
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    if parent.pin_hash and not (data.current_pin and _pin_matches(parent, data.current_pin)):
+        raise HTTPException(status_code=403, detail="Current PIN is wrong")
+    salt = os.urandom(16)
+    parent.pin_hash = f"{salt.hex()}${_hash_pin(data.pin, salt)}"
+    db.commit()
+    return {"has_pin": True}
+
+
+@app.post("/parent/pin/verify")
+def verify_pin(data: PinCheck, parent: Parent = Depends(get_current_parent)):
+    return {"ok": _pin_matches(parent, data.pin)}
+
 
 # ---------- Schemas (the JSON shapes) ----------
 
@@ -61,12 +116,14 @@ class MessageRead(BaseModel):
     content: str
     model_config = ConfigDict(from_attributes=True)
 
+
 class SummaryRead(BaseModel):
     id: int
     homework_id: int
     content: str
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)
+
 
 class ChatResponse(BaseModel):
     reply: str
@@ -82,16 +139,22 @@ class KidRead(KidCreate):
     id: int
     model_config = ConfigDict(from_attributes=True)
 
+
 class HomeworkCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     details: str | None = None
     assigned_date: date | None = None  # optional; defaults to today in APP_TIMEZONE
+
 
 class HomeworkRead(HomeworkCreate):
     id: int
     kid_id: int
     assigned_date: date
     model_config = ConfigDict(from_attributes=True)
+
+
+# ---------- Ownership checks ----------
+
 
 def get_owned_kid(db: Session, kid_id: int, parent: Parent) -> models.Kid:
     kid = db.scalars(
@@ -111,6 +174,7 @@ def get_owned_homework(db: Session, homework_id: int, parent: Parent) -> models.
     if hw is None:
         raise HTTPException(status_code=404, detail="Homework not found")
     return hw
+
 
 # ---------- Endpoints ----------
 

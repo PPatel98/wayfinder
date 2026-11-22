@@ -1,9 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import HomeworkCard from "@/components/HomeworkCard";
-import { Homework, Kid, todayLocal, useApiFetch } from "@/lib/api";
+import { Homework, KID_MODE_KEY, Kid, todayLocal, useApiFetch } from "@/lib/api";
 
 const inputClass =
   "rounded border border-gray-400 bg-white p-2 text-black placeholder-gray-500";
@@ -11,6 +11,8 @@ const buttonClass = "rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-5
 
 export default function ParentPage() {
   const { apiFetch, ready } = useApiFetch();
+  const router = useRouter();
+  const [checked, setChecked] = useState(false);
   const [kids, setKids] = useState<Kid[]>([]);
   const [kidId, setKidId] = useState<number | null>(null);
   const [homework, setHomework] = useState<Homework[]>([]);
@@ -24,6 +26,27 @@ export default function ParentPage() {
   // New homework form
   const [title, setTitle] = useState("");
   const [details, setDetails] = useState("");
+
+  // Parent PIN
+  const [hasPin, setHasPin] = useState(false);
+  const [newPin, setNewPin] = useState("");
+  const [currentPin, setCurrentPin] = useState("");
+  const [pinMsg, setPinMsg] = useState("");
+
+  // If kid mode is on, the parent page is off limits: go back to the kid chat
+  useEffect(() => {
+    if (localStorage.getItem(KID_MODE_KEY)) router.replace("/kid");
+    else setChecked(true);
+  }, [router]);
+
+  // Does this parent have a PIN yet?
+  useEffect(() => {
+    if (!ready) return;
+    apiFetch("/parent/pin")
+      .then((res) => res.json())
+      .then((data: { has_pin: boolean }) => setHasPin(data.has_pin))
+      .catch(() => {});
+  }, [apiFetch, ready]);
 
   // Load kids once when the page opens and the login is ready
   useEffect(() => {
@@ -51,6 +74,32 @@ export default function ParentPage() {
       .then((data: Homework[]) => setHomework(data))
       .catch(() => setError("Could not load homework."));
   }, [kidId, apiFetch, ready]);
+
+  async function savePin(e: FormEvent) {
+    e.preventDefault();
+    setPinMsg("");
+    const res = await apiFetch("/parent/pin", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pin: newPin, current_pin: currentPin || null }),
+    });
+    if (res.ok) {
+      setHasPin(true);
+      setNewPin("");
+      setCurrentPin("");
+      setPinMsg("PIN saved.");
+    } else if (res.status === 403) {
+      setPinMsg("Current PIN is wrong.");
+    } else {
+      setPinMsg("PIN must be exactly 4 digits.");
+    }
+  }
+
+  function openKidMode() {
+    if (kidId === null) return;
+    localStorage.setItem(KID_MODE_KEY, String(kidId));
+    router.push("/kid");
+  }
 
   async function createKid(e: FormEvent) {
     e.preventDefault();
@@ -104,15 +153,44 @@ export default function ParentPage() {
 
   const selectedKid = kids.find((k) => k.id === kidId);
 
+  if (!checked) return null;
+
   return (
     <main className="mx-auto max-w-2xl space-y-8 p-4">
       <div className="flex items-baseline justify-between">
         <h1 className="text-2xl font-bold">Wayfinder: Parent</h1>
-        <Link href="/kid" className="text-sm underline">
-          Kid chat
-        </Link>
       </div>
       {error && <p className="text-red-500">{error}</p>}
+
+      <section>
+        <h2 className="mb-2 text-lg font-semibold">Parent PIN</h2>
+        <form onSubmit={savePin} className="flex flex-wrap items-center gap-2">
+          {hasPin && (
+            <input
+              value={currentPin}
+              onChange={(e) => setCurrentPin(e.target.value)}
+              type="password"
+              inputMode="numeric"
+              maxLength={4}
+              placeholder="Current PIN"
+              className={`${inputClass} w-32`}
+            />
+          )}
+          <input
+            value={newPin}
+            onChange={(e) => setNewPin(e.target.value)}
+            type="password"
+            inputMode="numeric"
+            maxLength={4}
+            placeholder={hasPin ? "New PIN" : "Choose a 4-digit PIN"}
+            className={`${inputClass} w-48`}
+          />
+          <button type="submit" className={buttonClass}>
+            {hasPin ? "Change PIN" : "Set PIN"}
+          </button>
+          {pinMsg && <span className="text-sm">{pinMsg}</span>}
+        </form>
+      </section>
 
       <section>
         <h2 className="mb-2 text-lg font-semibold">Add a kid</h2>
@@ -169,6 +247,18 @@ export default function ParentPage() {
                 ))}
               </select>
             </label>
+
+            <button
+              type="button"
+              onClick={openKidMode}
+              disabled={!hasPin}
+              className={`${buttonClass} mb-4`}
+            >
+              Open kid mode for {selectedKid?.name}
+            </button>
+            {!hasPin && (
+              <p className="mb-4 text-sm text-gray-500">Set a PIN above to enable kid mode.</p>
+            )}
 
             <form onSubmit={createHomework} className="mb-4 space-y-2">
               <input
