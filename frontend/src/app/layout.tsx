@@ -29,15 +29,20 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col">
         <ClerkProvider>
-          <header className="flex justify-end items-center p-4 gap-4">
-            <Suspense>
-              <Show when="signed-out">
-                <SignInButton />
-              </Show>
-              <Show when="signed-in">
-                <UserButton />
-              </Show>
-            </Suspense>
+          <header className="flex items-center justify-between px-4 py-3">
+            <span className="text-lg font-bold tracking-tight text-brand-600">
+              Wayfinder
+            </span>
+            <div className="flex items-center gap-3">
+              <Suspense>
+                <Show when="signed-out">
+                  <SignInButton />
+                </Show>
+                <Show when="signed-in">
+                  <UserButton />
+                </Show>
+              </Suspense>
+            </div>
           </header>
           {children}
         </ClerkProvider>

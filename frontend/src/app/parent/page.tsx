@@ -3,11 +3,15 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import HomeworkCard from "@/components/HomeworkCard";
+import Modal from "@/components/Modal";
 import { Homework, KID_MODE_KEY, Kid, todayLocal, useApiFetch } from "@/lib/api";
 
 const inputClass =
-  "rounded border border-gray-400 bg-white p-2 text-black placeholder-gray-500";
-const buttonClass = "rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-50";
+  "rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 placeholder-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100";
+const primaryBtn =
+  "rounded-lg bg-brand-600 px-4 py-2 font-medium text-white hover:bg-brand-700 disabled:opacity-50";
+const secondaryBtn =
+  "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50";
 
 export default function ParentPage() {
   const { apiFetch, ready } = useApiFetch();
@@ -17,6 +21,11 @@ export default function ParentPage() {
   const [kidId, setKidId] = useState<number | null>(null);
   const [homework, setHomework] = useState<Homework[]>([]);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  // Pop-ups
+  const [pinOpen, setPinOpen] = useState(false);
+  const [kidOpen, setKidOpen] = useState(false);
 
   // New kid form
   const [name, setName] = useState("");
@@ -75,6 +84,18 @@ export default function ParentPage() {
       .catch(() => setError("Could not load homework."));
   }, [kidId, apiFetch, ready]);
 
+  function showNotice(text: string) {
+    setNotice(text);
+    setTimeout(() => setNotice(""), 4000);
+  }
+
+  function openPinDialog() {
+    setPinMsg("");
+    setNewPin("");
+    setCurrentPin("");
+    setPinOpen(true);
+  }
+
   async function savePin(e: FormEvent) {
     e.preventDefault();
     setPinMsg("");
@@ -85,9 +106,8 @@ export default function ParentPage() {
     });
     if (res.ok) {
       setHasPin(true);
-      setNewPin("");
-      setCurrentPin("");
-      setPinMsg("PIN saved.");
+      setPinOpen(false);
+      showNotice("PIN saved.");
     } else if (res.status === 403) {
       setPinMsg("Current PIN is wrong.");
     } else {
@@ -122,8 +142,11 @@ export default function ParentPage() {
       setName("");
       setAge("");
       setGrade("");
+      setKidOpen(false);
+      showNotice(`${kid.name} added.`);
     } catch {
       setError("Could not save the kid. Check the name, and that the age is between 4 and 18.");
+      setKidOpen(false);
     }
   }
 
@@ -156,111 +179,82 @@ export default function ParentPage() {
   if (!checked) return null;
 
   return (
-    <main className="mx-auto max-w-2xl space-y-8 p-4">
-      <div className="flex items-baseline justify-between">
-        <h1 className="text-2xl font-bold">Wayfinder: Parent</h1>
-      </div>
-      {error && <p className="text-red-500">{error}</p>}
-
-      <section>
-        <h2 className="mb-2 text-lg font-semibold">Parent PIN</h2>
-        <form onSubmit={savePin} className="flex flex-wrap items-center gap-2">
-          {hasPin && (
-            <input
-              value={currentPin}
-              onChange={(e) => setCurrentPin(e.target.value)}
-              type="password"
-              inputMode="numeric"
-              maxLength={4}
-              placeholder="Current PIN"
-              className={`${inputClass} w-32`}
-            />
-          )}
-          <input
-            value={newPin}
-            onChange={(e) => setNewPin(e.target.value)}
-            type="password"
-            inputMode="numeric"
-            maxLength={4}
-            placeholder={hasPin ? "New PIN" : "Choose a 4-digit PIN"}
-            className={`${inputClass} w-48`}
-          />
-          <button type="submit" className={buttonClass}>
+    <main className="mx-auto w-full max-w-screen-2xl px-4 pb-10">
+      {/* Top bar */}
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-slate-800">Parent dashboard</h1>
+        <div className="flex gap-2">
+          <button onClick={() => setKidOpen(true)} className={secondaryBtn}>
+            + Add kid
+          </button>
+          <button onClick={openPinDialog} className={secondaryBtn}>
             {hasPin ? "Change PIN" : "Set PIN"}
           </button>
-          {pinMsg && <span className="text-sm">{pinMsg}</span>}
-        </form>
-      </section>
+        </div>
+      </div>
 
-      <section>
-        <h2 className="mb-2 text-lg font-semibold">Add a kid</h2>
-        <form onSubmit={createKid} className="flex flex-wrap gap-2">
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Name"
-            required
-            className={`${inputClass} flex-1`}
-          />
-          <input
-            value={age}
-            onChange={(e) => setAge(e.target.value)}
-            placeholder="Age"
-            type="number"
-            min={4}
-            max={18}
-            required
-            className={`${inputClass} w-20`}
-          />
-          <input
-            value={grade}
-            onChange={(e) => setGrade(e.target.value)}
-            placeholder="Grade (optional)"
-            className={`${inputClass} w-40`}
-          />
-          <button type="submit" className={buttonClass}>
-            Add
+      {error && <p className="mb-4 text-red-600">{error}</p>}
+      {notice && (
+        <p className="mb-4 rounded-lg bg-brand-100 px-3 py-2 text-sm text-brand-900">
+          {notice}
+        </p>
+      )}
+
+      {kids.length === 0 ? (
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+          <p className="mb-4 text-slate-600">Add your first kid to get started.</p>
+          <button onClick={() => setKidOpen(true)} className={primaryBtn}>
+            + Add kid
           </button>
-        </form>
-      </section>
-
-      <section>
-        <h2 className="mb-2 text-lg font-semibold">Homework</h2>
-        {kids.length === 0 ? (
-          <p className="text-gray-500">Add a kid first.</p>
-        ) : (
-          <>
-            <label className="mb-3 block">
-              <span className="mr-2">Kid:</span>
-              <select
-                value={kidId ?? ""}
-                onChange={(e) => {
-                  setKidId(Number(e.target.value));
-                  setHomework([]);
-                }}
-                className={inputClass}
-              >
+        </div>
+      ) : (
+        <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
+          {/* Left: daily actions */}
+          <aside className="space-y-4 lg:sticky lg:top-4 lg:self-start">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-400">
+                Kid
+              </h2>
+              <div className="mb-3 flex flex-wrap gap-2">
                 {kids.map((k) => (
-                  <option key={k.id} value={k.id}>
-                    {k.name} (age {k.age})
-                  </option>
+                  <button
+                    key={k.id}
+                    onClick={() => {
+                      setKidId(k.id);
+                      setHomework([]);
+                    }}
+                    className={`rounded-full px-4 py-1.5 text-sm font-medium ${
+                      k.id === kidId
+                        ? "bg-brand-600 text-white"
+                        : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    {k.name}
+                  </button>
                 ))}
-              </select>
-            </label>
+              </div>
+              <button
+                type="button"
+                onClick={openKidMode}
+                disabled={!hasPin}
+                className="w-full rounded-lg bg-accent-500 px-4 py-2 font-medium text-white hover:bg-accent-600 disabled:opacity-50"
+              >
+                Open kid mode for {selectedKid?.name}
+              </button>
+              {!hasPin && (
+                <p className="mt-2 text-sm text-slate-500">
+                  Set a PIN (top right) to enable kid mode.
+                </p>
+              )}
+            </div>
 
-            <button
-              type="button"
-              onClick={openKidMode}
-              disabled={!hasPin}
-              className={`${buttonClass} mb-4`}
+            <form
+              onSubmit={createHomework}
+              className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
             >
-              Open kid mode for {selectedKid?.name}
-            </button>
-            {!hasPin && (
-              <p className="mb-4 text-sm text-gray-500">Set a PIN above to enable kid mode.</p>
-            )}
-
-            <form onSubmit={createHomework} className="mb-4 space-y-2">
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
+                New homework
+              </h2>
               <input
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
@@ -275,22 +269,102 @@ export default function ParentPage() {
                 rows={3}
                 className={`${inputClass} w-full`}
               />
-              <button type="submit" className={buttonClass}>
+              <button type="submit" className={`${primaryBtn} w-full`}>
                 Post homework for {selectedKid?.name}
               </button>
             </form>
+          </aside>
 
-            <ul className="space-y-2">
+          {/* Right: homework and summaries */}
+          <section>
+            <h2 className="mb-3 text-lg font-semibold text-slate-800">
+              {selectedKid?.name}&apos;s homework and summaries
+            </h2>
+            <ul className="space-y-3">
               {homework.map((hw) => (
                 <HomeworkCard key={hw.id} hw={hw} />
               ))}
               {homework.length === 0 && (
-                <li className="text-gray-500">No homework posted yet.</li>
+                <li className="text-slate-500">No homework posted yet.</li>
               )}
             </ul>
-          </>
-        )}
-      </section>
+          </section>
+        </div>
+      )}
+
+      {/* Pop-up: PIN */}
+      {pinOpen && (
+        <Modal title={hasPin ? "Change PIN" : "Set a PIN"} onClose={() => setPinOpen(false)}>
+          <form onSubmit={savePin} className="space-y-3">
+            <p className="text-sm text-slate-500">
+              The PIN lets you leave kid mode. Kids won&apos;t be able to get back to this page
+              without it.
+            </p>
+            {hasPin && (
+              <input
+                value={currentPin}
+                onChange={(e) => setCurrentPin(e.target.value)}
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                placeholder="Current PIN"
+                className={`${inputClass} w-full`}
+              />
+            )}
+            <input
+              value={newPin}
+              onChange={(e) => setNewPin(e.target.value)}
+              type="password"
+              inputMode="numeric"
+              maxLength={4}
+              placeholder={hasPin ? "New PIN" : "Choose a 4-digit PIN"}
+              autoFocus
+              className={`${inputClass} w-full`}
+            />
+            {pinMsg && <p className="text-sm text-red-600">{pinMsg}</p>}
+            <button type="submit" className={`${primaryBtn} w-full`}>
+              {hasPin ? "Change PIN" : "Set PIN"}
+            </button>
+          </form>
+        </Modal>
+      )}
+
+      {/* Pop-up: add kid */}
+      {kidOpen && (
+        <Modal title="Add a kid" onClose={() => setKidOpen(false)}>
+          <form onSubmit={createKid} className="space-y-3">
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Name"
+              required
+              autoFocus
+              className={`${inputClass} w-full`}
+            />
+            <div className="flex gap-2">
+              <input
+                value={age}
+                onChange={(e) => setAge(e.target.value)}
+                placeholder="Age"
+                type="number"
+                min={4}
+                max={18}
+                required
+                className={`${inputClass} w-24`}
+              />
+              <input
+                value={grade}
+                onChange={(e) => setGrade(e.target.value)}
+                placeholder="Grade (optional)"
+                className={`${inputClass} flex-1`}
+              />
+            </div>
+            <button type="submit" className={`${primaryBtn} w-full`}>
+              Add kid
+            </button>
+          </form>
+        </Modal>
+      )}
     </main>
   );
 }

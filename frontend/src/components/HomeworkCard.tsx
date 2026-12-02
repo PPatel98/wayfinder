@@ -40,29 +40,33 @@ export default function HomeworkCard({ hw }: { hw: Homework }) {
   }
 
   return (
-    <li className="rounded border border-gray-500 p-3">
-      <p className="font-semibold">{hw.title}</p>
-      <p className="text-sm text-gray-500">{hw.assigned_date}</p>
-      {hw.details && <p className="mt-1 text-sm">{hw.details}</p>}
+    <li className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="font-semibold text-slate-800">{hw.title}</p>
+          <p className="text-sm text-slate-400">{hw.assigned_date}</p>
+        </div>
+        <button
+          onClick={generate}
+          disabled={loading}
+          className="shrink-0 rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50"
+        >
+          {loading
+            ? "Writing..."
+            : summary
+              ? "Regenerate summary"
+              : "Generate summary"}
+        </button>
+      </div>
 
-      <button
-        onClick={generate}
-        disabled={loading}
-        className="mt-3 rounded bg-blue-600 px-3 py-1 text-sm text-white disabled:opacity-50"
-      >
-        {loading
-          ? "Writing summary..."
-          : summary
-            ? "Regenerate summary"
-            : "Generate summary"}
-      </button>
+      {hw.details && <p className="mt-2 text-sm text-slate-600">{hw.details}</p>}
 
-      {message && <p className="mt-2 text-sm text-red-500">{message}</p>}
+      {message && <p className="mt-2 text-sm text-red-600">{message}</p>}
 
       {summary && (
-        <div className="mt-3 rounded bg-gray-100 p-3 text-sm text-black">
+        <div className="mt-3 rounded-xl bg-brand-50 p-3 text-sm text-slate-800">
           <p className="whitespace-pre-wrap">{summary.content}</p>
-          <p className="mt-2 text-xs text-gray-500">
+          <p className="mt-2 text-xs text-slate-400">
             Written {new Date(summary.created_at).toLocaleString()}
           </p>
         </div>

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import ReactMarkdown from "react-markdown";
 import { KID_MODE_KEY, useApiFetch } from "@/lib/api";
 
 type Message = { role: "user" | "assistant"; content: string };
@@ -17,6 +18,7 @@ export default function KidPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
 
   // Parent exit
   const [exiting, setExiting] = useState(false);
@@ -65,6 +67,11 @@ export default function KidPage() {
       cancelled = true;
     };
   }, [kidId, apiFetch, ready, router]);
+
+  // Keep the newest message in view
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, loading]);
 
   async function send() {
     const text = input.trim();
@@ -117,15 +124,15 @@ export default function KidPage() {
   }
 
   return (
-    <main className="mx-auto flex h-screen max-w-2xl flex-col p-4">
+    <main className="mx-auto flex h-[calc(100dvh-60px)] max-w-2xl flex-col px-4 pb-4">
       <div className="mb-3 flex items-center justify-between">
-        <h1 className="text-2xl font-bold">
-          {kid ? `Hi, ${kid.name}!` : "Wayfinder"}
+        <h1 className="text-2xl font-bold text-slate-800">
+          {kid ? `Hi, ${kid.name}! 👋` : "Wayfinder"}
         </h1>
         {!exiting && (
           <button
             onClick={() => setExiting(true)}
-            className="text-sm text-gray-500 underline"
+            className="text-sm text-slate-400 underline"
           >
             Parent exit
           </button>
@@ -133,7 +140,10 @@ export default function KidPage() {
       </div>
 
       {exiting && (
-        <form onSubmit={exitKidMode} className="mb-3 flex items-center gap-2">
+        <form
+          onSubmit={exitKidMode}
+          className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3"
+        >
           <input
             value={pin}
             onChange={(e) => setPin(e.target.value)}
@@ -142,9 +152,12 @@ export default function KidPage() {
             maxLength={4}
             placeholder="Parent PIN"
             autoFocus
-            className="w-32 rounded border border-gray-400 bg-white p-2 text-black placeholder-gray-500"
+            className="w-32 rounded-lg border border-slate-300 bg-white p-2 text-base text-slate-900 placeholder-slate-400"
           />
-          <button type="submit" className="rounded bg-blue-600 px-3 py-2 text-white">
+          <button
+            type="submit"
+            className="rounded-lg bg-brand-600 px-4 py-2 font-medium text-white"
+          >
             Exit
           </button>
           <button
@@ -154,37 +167,46 @@ export default function KidPage() {
               setPin("");
               setPinError("");
             }}
-            className="text-sm underline"
+            className="text-sm text-slate-500 underline"
           >
             Cancel
           </button>
-          {pinError && <span className="text-sm text-red-500">{pinError}</span>}
+          {pinError && <span className="text-sm text-red-600">{pinError}</span>}
         </form>
       )}
 
       {kid && homework && (
-        <div className="mb-3 rounded border border-gray-500 p-2 text-sm">
+        <div className="mb-3 rounded-xl border border-brand-100 bg-brand-50 p-3 text-sm text-brand-900">
           <span className="font-semibold">Today&apos;s homework:</span> {homework.title}
         </div>
       )}
 
       {kid && !homework && (
-        <p className="text-gray-500">No homework yet. Ask a parent to add some.</p>
+        <p className="text-slate-500">No homework yet. Ask a parent to add some.</p>
       )}
 
-      <div className="flex-1 space-y-3 overflow-y-auto">
+      <div className="flex-1 space-y-3 overflow-y-auto py-2">
         {messages.map((m, i) => (
-          <div key={i} className={m.role === "user" ? "text-right" : "text-left"}>
-            <span
-              className={`inline-block whitespace-pre-wrap rounded-lg px-3 py-2 ${
-                m.role === "user" ? "bg-blue-600 text-white" : "bg-gray-200 text-black"
-              }`}
-            >
-              {m.content}
-            </span>
+          <div key={i} className={m.role === "user" ? "flex justify-end" : "flex justify-start"}>
+            {m.role === "user" ? (
+              <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-brand-600 px-4 py-2 text-white">
+                {m.content}
+              </div>
+            ) : (
+              <div className="max-w-[85%] rounded-2xl rounded-bl-sm border border-slate-200 bg-white px-4 py-2 text-slate-800 shadow-sm [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1 [&_strong]:font-semibold [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-5">
+                <ReactMarkdown>{m.content}</ReactMarkdown>
+              </div>
+            )}
           </div>
         ))}
-        {loading && <p className="text-gray-500">Thinking...</p>}
+        {loading && (
+          <div className="flex justify-start">
+            <div className="rounded-2xl rounded-bl-sm border border-slate-200 bg-white px-4 py-2 text-slate-400 shadow-sm">
+              Thinking...
+            </div>
+          </div>
+        )}
+        <div ref={bottomRef} />
       </div>
 
       <form
@@ -192,18 +214,18 @@ export default function KidPage() {
           e.preventDefault();
           send();
         }}
-        className="mt-4 flex gap-2"
+        className="mt-3 flex gap-2"
       >
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="Type your homework question..."
-          className="flex-1 rounded border border-gray-400 bg-white p-2 text-black placeholder-gray-500"
+          className="flex-1 rounded-full border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 placeholder-slate-400"
         />
         <button
           type="submit"
           disabled={loading || homework === null}
-          className="rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-50"
+          className="rounded-full bg-brand-600 px-5 py-3 font-medium text-white disabled:opacity-50"
         >
           Send
         </button>
