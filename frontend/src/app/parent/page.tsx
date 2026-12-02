@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import DayCard, { DayHomework } from "@/components/DayCard";
 import Modal from "@/components/Modal";
+import KidLinkModal from "@/components/KidLinkModal";
 import { KID_MODE_KEY, Kid, todayLocal, useApiFetch } from "@/lib/api";
 
 const inputClass =
@@ -26,7 +27,7 @@ export default function ParentPage() {
   // Pop-ups
   const [pinOpen, setPinOpen] = useState(false);
   const [kidOpen, setKidOpen] = useState(false);
-
+  const [linkOpen, setLinkOpen] = useState(false);
   // New kid form
   const [name, setName] = useState("");
   const [age, setAge] = useState("");
@@ -254,6 +255,12 @@ export default function ParentPage() {
                   Set a PIN (top right) to enable kid mode.
                 </p>
               )}
+              <button
+                type="button"
+                onClick={() => setLinkOpen(true)}
+                className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+                Link for {selectedKid?.name}&apos;s own device
+              </button>
             </div>
 
             <form
@@ -324,6 +331,10 @@ export default function ParentPage() {
             </ul>
           </section>
         </div>
+      )}
+      
+      {linkOpen && selectedKid && (
+        <KidLinkModal kid={selectedKid} onClose={() => setLinkOpen(false)} />
       )}
 
       {/* Pop-up: PIN */}

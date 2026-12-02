@@ -2,13 +2,14 @@ import hashlib
 import hmac
 import os
 import secrets
-from datetime import date, datetime
+import time
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app import models
@@ -515,3 +516,110 @@ def kid_chat(
     db: Session = Depends(get_db),
 ):
     return run_day_chat(db, kid, req.content, req.chat_date)
+
+# ----- Short join codes: type a code on the kid's device instead of opening a long link -----
+
+JOIN_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O/1/I/L: easy to read aloud
+JOIN_CODE_MINUTES = 15
+JOIN_MAX_FAILS = 10  # wrong tries allowed per address in the window below
+JOIN_FAIL_WINDOW_SECONDS = 15 * 60
+_join_fails: dict[str, list[float]] = {}
+
+
+class JoinRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=20)
+
+
+def normalize_join_code(raw: str) -> str:
+    return "".join(ch for ch in raw.upper() if ch.isalnum())
+
+
+def client_address(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def too_many_join_fails(address: str) -> bool:
+    now = time.monotonic()
+    recent = [t for t in _join_fails.get(address, []) if now - t < JOIN_FAIL_WINDOW_SECONDS]
+    _join_fails[address] = recent
+    return len(recent) >= JOIN_MAX_FAILS
+
+
+def record_join_fail(address: str) -> None:
+    _join_fails.setdefault(address, []).append(time.monotonic())
+
+
+@app.post("/kids/{kid_id}/join-code")
+def make_join_code(
+    kid_id: int,
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    kid = get_owned_kid(db, kid_id, parent)
+    now = datetime.now(timezone.utc)
+
+    # Tidy up: expired codes, and any unused code this kid already had
+    db.execute(delete(models.JoinCode).where(models.JoinCode.expires_at < now))
+    db.execute(
+        delete(models.JoinCode).where(
+            models.JoinCode.kid_id == kid.id, models.JoinCode.used_at.is_(None)
+        )
+    )
+
+    code = ""
+    for _ in range(10):
+        candidate = "".join(secrets.choice(JOIN_CODE_ALPHABET) for _ in range(6))
+        taken = db.scalars(
+            select(models.JoinCode.id).where(models.JoinCode.code == candidate)
+        ).first()
+        if taken is None:
+            code = candidate
+            break
+    if not code:
+        raise HTTPException(status_code=500, detail="Could not make a code. Try again.")
+
+    db.add(
+        models.JoinCode(
+            kid_id=kid.id,
+            code=code,
+            expires_at=now + timedelta(minutes=JOIN_CODE_MINUTES),
+        )
+    )
+    db.commit()
+    return {"code": f"{code[:3]}-{code[3:]}", "expires_in_minutes": JOIN_CODE_MINUTES}
+
+
+@app.post("/join")
+def redeem_join_code(
+    req: JoinRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    address = client_address(request)
+    if too_many_join_fails(address):
+        raise HTTPException(status_code=429, detail="Too many tries. Wait a few minutes.")
+
+    code = normalize_join_code(req.code)
+    now = datetime.now(timezone.utc)
+    row = db.scalars(
+        select(models.JoinCode).where(
+            models.JoinCode.code == code,
+            models.JoinCode.used_at.is_(None),
+            models.JoinCode.expires_at > now,
+        )
+    ).first()
+    if row is None:
+        record_join_fail(address)
+        raise HTTPException(
+            status_code=404, detail="That code didn't work. Ask a parent for a new one."
+        )
+
+    kid = db.get(models.Kid, row.kid_id)
+    token = secrets.token_urlsafe(32)
+    kid.access_token_hash = hash_access_token(token)  # replaces any older link
+    row.used_at = now
+    db.commit()
+    return {"token": token}
