@@ -1,13 +1,14 @@
 import hashlib
 import hmac
 import os
+import secrets
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import models
@@ -19,6 +20,7 @@ from app.tutor import tutor_reply
 
 app = FastAPI(title="Wayfinder")
 APP_TIMEZONE = ZoneInfo("America/New_York")  # fallback when the caller sends no date
+DAILY_MESSAGE_LIMIT = int(os.environ.get("DAILY_MESSAGE_LIMIT", "40"))  # per kid per day
 
 
 app.add_middleware(
@@ -123,12 +125,7 @@ def verify_pin(data: PinCheck, parent: Parent = Depends(get_current_parent)):
 # ---------- Schemas (the JSON shapes) ----------
 
 
-class ChatRequest(BaseModel):  # old: one chat per homework item
-    homework_id: int
-    content: str = Field(min_length=1, max_length=4000)
-
-
-class DayChatRequest(BaseModel):  # new: one chat per kid per day
+class DayChatRequest(BaseModel):  # one chat per kid per day
     content: str = Field(min_length=1, max_length=4000)
     chat_date: date | None = None  # the browser's local date; defaults to today
 
@@ -152,6 +149,7 @@ class SummaryRead(BaseModel):
 
 class ChatResponse(BaseModel):
     reply: str
+    messages_left: int
 
 
 class KidCreate(BaseModel):
@@ -179,6 +177,25 @@ class HomeworkRead(HomeworkCreate):
     model_config = ConfigDict(from_attributes=True)
 
 
+# What a kid link is allowed to see: just enough to show the chat page
+class KidPublic(BaseModel):
+    id: int
+    name: str
+
+
+class HomeworkPublic(BaseModel):
+    id: int
+    title: str
+    subject: str | None = None
+
+
+class KidSession(BaseModel):
+    kid: KidPublic
+    homework: list[HomeworkPublic]
+    messages: list[MessageRead]
+    messages_left: int
+
+
 # ---------- Helpers ----------
 
 
@@ -191,15 +208,23 @@ def get_owned_kid(db: Session, kid_id: int, parent: Parent) -> models.Kid:
     return kid
 
 
-def get_owned_homework(db: Session, homework_id: int, parent: Parent) -> models.Homework:
-    hw = db.scalars(
-        select(models.Homework)
-        .join(models.Kid, models.Homework.kid_id == models.Kid.id)
-        .where(models.Homework.id == homework_id, models.Kid.parent_id == parent.id)
+def hash_access_token(token: str) -> str:
+    # The token is long and random, so a plain fast hash is enough here
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def get_kid_from_token(
+    x_kid_token: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> models.Kid:
+    if not x_kid_token:
+        raise HTTPException(status_code=401, detail="Missing kid link")
+    kid = db.scalars(
+        select(models.Kid).where(models.Kid.access_token_hash == hash_access_token(x_kid_token))
     ).first()
-    if hw is None:
-        raise HTTPException(status_code=404, detail="Homework not found")
-    return hw
+    if kid is None:
+        raise HTTPException(status_code=401, detail="This kid link is not valid")
+    return kid
 
 
 def resolve_day(day: date | None) -> date:
@@ -228,6 +253,53 @@ def day_messages(db: Session, kid_id: int, day: date) -> list[models.ChatMessage
             .order_by(models.ChatMessage.id)
         ).all()
     )
+
+
+def messages_left(db: Session, kid_id: int, day: date) -> int:
+    used = db.scalar(
+        select(func.count())
+        .select_from(models.ChatMessage)
+        .where(
+            models.ChatMessage.kid_id == kid_id,
+            models.ChatMessage.chat_date == day,
+            models.ChatMessage.role == "user",
+        )
+    )
+    return max(DAILY_MESSAGE_LIMIT - (used or 0), 0)
+
+
+def run_day_chat(db: Session, kid: models.Kid, content: str, chat_date: date | None) -> dict:
+    """One kid message in, one tutor reply out. Used by both parent kid mode and kid links."""
+    day = resolve_day(chat_date)
+
+    # Only today (give or take a day for time zones): stops dodging the daily cap
+    server_today = datetime.now(APP_TIMEZONE).date()
+    if abs((day - server_today).days) > 1:
+        raise HTTPException(status_code=400, detail="Date is out of range")
+
+    homework = homework_for_day(db, kid.id, day)
+    if not homework:
+        raise HTTPException(status_code=400, detail="No homework posted for this day")
+
+    if messages_left(db, kid.id, day) <= 0:
+        raise HTTPException(status_code=429, detail="Daily message limit reached")
+
+    # Save the kid's message first
+    db.add(models.ChatMessage(kid_id=kid.id, chat_date=day, role="user", content=content))
+    db.commit()
+
+    history = day_messages(db, kid.id, day)
+    reply = tutor_reply(
+        [{"role": m.role, "content": m.content} for m in history],
+        age=kid.age,
+        name=kid.name,
+        grade=kid.grade,
+        homework=homework_dicts(homework),
+    )
+
+    db.add(models.ChatMessage(kid_id=kid.id, chat_date=day, role="assistant", content=reply))
+    db.commit()
+    return {"reply": reply, "messages_left": messages_left(db, kid.id, day)}
 
 
 # ---------- Endpoints ----------
@@ -304,7 +376,7 @@ def list_homework(
     return db.scalars(query.order_by(models.Homework.id.desc())).all()  # newest first
 
 
-# ----- New: one chat and one summary per kid per day -----
+# ----- One chat and one summary per kid per day (parent logged in) -----
 
 
 @app.get("/kids/{kid_id}/chat", response_model=list[MessageRead])
@@ -326,28 +398,7 @@ def day_chat(
     parent: Parent = Depends(get_current_parent),
 ):
     kid = get_owned_kid(db, kid_id, parent)
-    day = resolve_day(req.chat_date)
-
-    homework = homework_for_day(db, kid.id, day)
-    if not homework:
-        raise HTTPException(status_code=400, detail="No homework posted for this day")
-
-    # Save the kid's message first
-    db.add(models.ChatMessage(kid_id=kid.id, chat_date=day, role="user", content=req.content))
-    db.commit()
-
-    history = day_messages(db, kid.id, day)
-    reply = tutor_reply(
-        [{"role": m.role, "content": m.content} for m in history],
-        age=kid.age,
-        name=kid.name,
-        grade=kid.grade,
-        homework=homework_dicts(homework),
-    )
-
-    db.add(models.ChatMessage(kid_id=kid.id, chat_date=day, role="assistant", content=reply))
-    db.commit()
-    return {"reply": reply}
+    return run_day_chat(db, kid, req.content, req.chat_date)
 
 
 @app.post("/kids/{kid_id}/summary", response_model=SummaryRead, status_code=201)
@@ -396,118 +447,71 @@ def get_day_summary(
     return summary
 
 
-# ----- Old per-homework endpoints (kept until the front end switches over in 31d) -----
+# ----- Kid links: the parent makes, checks and revokes a link for each kid -----
 
 
-@app.post("/chat", response_model=ChatResponse)
-def chat(
-    req: ChatRequest,
+@app.get("/kids/{kid_id}/access-link")
+def access_link_status(
+    kid_id: int,
     db: Session = Depends(get_db),
     parent: Parent = Depends(get_current_parent),
 ):
-    hw = get_owned_homework(db, req.homework_id, parent)
-    kid = db.get(models.Kid, hw.kid_id)
+    kid = get_owned_kid(db, kid_id, parent)
+    return {"has_link": kid.access_token_hash is not None}
 
-    db.add(
-        models.ChatMessage(
-            homework_id=hw.id,
-            kid_id=kid.id,
-            chat_date=hw.assigned_date,
-            role="user",
-            content=req.content,
-        )
-    )
+
+@app.post("/kids/{kid_id}/access-link")
+def make_access_link(
+    kid_id: int,
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    kid = get_owned_kid(db, kid_id, parent)
+    token = secrets.token_urlsafe(32)
+    kid.access_token_hash = hash_access_token(token)  # replaces any old link
+    db.commit()
+    return {"token": token}  # shown once: only the hash is stored
+
+
+@app.delete("/kids/{kid_id}/access-link", status_code=204)
+def revoke_access_link(
+    kid_id: int,
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    kid = get_owned_kid(db, kid_id, parent)
+    kid.access_token_hash = None
     db.commit()
 
-    history = db.scalars(
-        select(models.ChatMessage)
-        .where(models.ChatMessage.homework_id == hw.id)
-        .order_by(models.ChatMessage.id)
-    ).all()
 
-    reply = tutor_reply(
-        [{"role": m.role, "content": m.content} for m in history],
-        age=kid.age,
-        name=kid.name,
-        grade=kid.grade,
-        homework=homework_dicts([hw]),
-    )
-
-    db.add(
-        models.ChatMessage(
-            homework_id=hw.id,
-            kid_id=kid.id,
-            chat_date=hw.assigned_date,
-            role="assistant",
-            content=reply,
-        )
-    )
-    db.commit()
-    return {"reply": reply}
+# ----- Kid side: no login, the link code in the X-Kid-Token header is the key -----
 
 
-@app.get("/homework/{homework_id}/messages", response_model=list[MessageRead])
-def list_messages(
-    homework_id: int,
+@app.get("/k/session", response_model=KidSession)
+def kid_session(
+    day: date | None = Query(default=None, alias="date"),
+    kid: models.Kid = Depends(get_kid_from_token),
     db: Session = Depends(get_db),
-    parent: Parent = Depends(get_current_parent),
 ):
-    get_owned_homework(db, homework_id, parent)
-    return db.scalars(
-        select(models.ChatMessage)
-        .where(models.ChatMessage.homework_id == homework_id)
-        .order_by(models.ChatMessage.id)
-    ).all()
+    d = resolve_day(day)
+    return {
+        "kid": {"id": kid.id, "name": kid.name},
+        "homework": [
+            {"id": h.id, "title": h.title, "subject": h.subject}
+            for h in homework_for_day(db, kid.id, d)
+        ],
+        "messages": [
+            {"id": m.id, "role": m.role, "content": m.content}
+            for m in day_messages(db, kid.id, d)
+        ],
+        "messages_left": messages_left(db, kid.id, d),
+    }
 
 
-@app.post("/homework/{homework_id}/summary", response_model=SummaryRead, status_code=201)
-def create_summary(
-    homework_id: int,
+@app.post("/k/chat", response_model=ChatResponse)
+def kid_chat(
+    req: DayChatRequest,
+    kid: models.Kid = Depends(get_kid_from_token),
     db: Session = Depends(get_db),
-    parent: Parent = Depends(get_current_parent),
 ):
-    hw = get_owned_homework(db, homework_id, parent)
-    kid = db.get(models.Kid, hw.kid_id)
-
-    history = db.scalars(
-        select(models.ChatMessage)
-        .where(models.ChatMessage.homework_id == hw.id)
-        .order_by(models.ChatMessage.id)
-    ).all()
-    if not history:
-        raise HTTPException(status_code=400, detail="No conversation yet for this homework")
-
-    content = summarize_session(
-        kid_name=kid.name,
-        age=kid.age,
-        grade=kid.grade,
-        homework=homework_dicts([hw]),
-        messages=[{"role": m.role, "content": m.content} for m in history],
-    )
-    summary = models.Summary(
-        homework_id=hw.id,
-        kid_id=kid.id,
-        summary_date=hw.assigned_date,
-        content=content,
-    )
-    db.add(summary)
-    db.commit()
-    db.refresh(summary)
-    return summary
-
-
-@app.get("/homework/{homework_id}/summary", response_model=SummaryRead)
-def get_latest_summary(
-    homework_id: int,
-    db: Session = Depends(get_db),
-    parent: Parent = Depends(get_current_parent),
-):
-    get_owned_homework(db, homework_id, parent)
-    summary = db.scalars(
-        select(models.Summary)
-        .where(models.Summary.homework_id == homework_id)
-        .order_by(models.Summary.id.desc())
-    ).first()
-    if summary is None:
-        raise HTTPException(status_code=404, detail="No summary yet")
-    return summary
+    return run_day_chat(db, kid, req.content, req.chat_date)

@@ -36,6 +36,9 @@ class Kid(Base):
     name: Mapped[str] = mapped_column(String(100))
     age: Mapped[int]
     grade: Mapped[str | None] = mapped_column(String(20))
+    access_token_hash: Mapped[str | None] = mapped_column(
+    String(64), nullable=True, unique=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
