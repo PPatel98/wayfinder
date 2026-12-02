@@ -14,6 +14,16 @@ class Parent(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    email: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    
+class ApprovedEmail(Base):
+    __tablename__ = "approved_emails"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String, unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
 class Kid(Base):
     __tablename__ = "kids"

@@ -3,7 +3,7 @@ import hmac
 import os
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
-
+from app.auth import fetch_primary_email, require_user
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
@@ -42,11 +42,29 @@ def get_current_parent(
     db: Session = Depends(get_db),
 ) -> Parent:
     parent = db.query(Parent).filter(Parent.clerk_user_id == clerk_user_id).first()
+
+    # Find the email: saved on the parent row, or ask Clerk the first time
+    email = parent.email if parent else None
+    if email is None:
+        email = fetch_primary_email(clerk_user_id)
+        if email is None:
+            raise HTTPException(status_code=403, detail="No email on this account")
+
+    # Only approved emails get in
+    approved = db.scalars(
+        select(models.ApprovedEmail.id).where(models.ApprovedEmail.email == email)
+    ).first()
+    if approved is None:
+        raise HTTPException(status_code=403, detail="This account is not approved yet")
+
     if parent is None:
-        parent = Parent(clerk_user_id=clerk_user_id)
+        parent = Parent(clerk_user_id=clerk_user_id, email=email)
         db.add(parent)
         db.commit()
         db.refresh(parent)
+    elif parent.email is None:
+        parent.email = email
+        db.commit()
     return parent
 
 
