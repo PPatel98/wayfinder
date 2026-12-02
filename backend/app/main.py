@@ -3,17 +3,17 @@ import hmac
 import os
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
-from app.auth import fetch_primary_email, require_user
-from fastapi import Depends, FastAPI, HTTPException
+
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import models
-from app.auth import require_user
-from app.db import Base, SessionLocal, engine
-from app.models import ChatMessage, Homework, Kid, Parent, Summary
+from app.auth import fetch_primary_email, require_user
+from app.db import SessionLocal
+from app.models import Parent
 from app.summary import summarize_session
 from app.tutor import tutor_reply
 
@@ -123,9 +123,14 @@ def verify_pin(data: PinCheck, parent: Parent = Depends(get_current_parent)):
 # ---------- Schemas (the JSON shapes) ----------
 
 
-class ChatRequest(BaseModel):
+class ChatRequest(BaseModel):  # old: one chat per homework item
     homework_id: int
     content: str = Field(min_length=1, max_length=4000)
+
+
+class DayChatRequest(BaseModel):  # new: one chat per kid per day
+    content: str = Field(min_length=1, max_length=4000)
+    chat_date: date | None = None  # the browser's local date; defaults to today
 
 
 class MessageRead(BaseModel):
@@ -137,7 +142,9 @@ class MessageRead(BaseModel):
 
 class SummaryRead(BaseModel):
     id: int
-    homework_id: int
+    homework_id: int | None = None
+    kid_id: int
+    summary_date: date
     content: str
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)
@@ -160,6 +167,7 @@ class KidRead(KidCreate):
 
 class HomeworkCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
+    subject: str | None = Field(default=None, max_length=50)
     details: str | None = None
     assigned_date: date | None = None  # optional; defaults to today in APP_TIMEZONE
 
@@ -171,7 +179,7 @@ class HomeworkRead(HomeworkCreate):
     model_config = ConfigDict(from_attributes=True)
 
 
-# ---------- Ownership checks ----------
+# ---------- Helpers ----------
 
 
 def get_owned_kid(db: Session, kid_id: int, parent: Parent) -> models.Kid:
@@ -192,6 +200,34 @@ def get_owned_homework(db: Session, homework_id: int, parent: Parent) -> models.
     if hw is None:
         raise HTTPException(status_code=404, detail="Homework not found")
     return hw
+
+
+def resolve_day(day: date | None) -> date:
+    return day or datetime.now(APP_TIMEZONE).date()
+
+
+def homework_for_day(db: Session, kid_id: int, day: date) -> list[models.Homework]:
+    return list(
+        db.scalars(
+            select(models.Homework)
+            .where(models.Homework.kid_id == kid_id, models.Homework.assigned_date == day)
+            .order_by(models.Homework.id)
+        ).all()
+    )
+
+
+def homework_dicts(items: list[models.Homework]) -> list[dict]:
+    return [{"title": h.title, "subject": h.subject, "details": h.details} for h in items]
+
+
+def day_messages(db: Session, kid_id: int, day: date) -> list[models.ChatMessage]:
+    return list(
+        db.scalars(
+            select(models.ChatMessage)
+            .where(models.ChatMessage.kid_id == kid_id, models.ChatMessage.chat_date == day)
+            .order_by(models.ChatMessage.id)
+        ).all()
+    )
 
 
 # ---------- Endpoints ----------
@@ -257,16 +293,110 @@ def create_homework(
 @app.get("/kids/{kid_id}/homework", response_model=list[HomeworkRead])
 def list_homework(
     kid_id: int,
+    day: date | None = Query(default=None, alias="date"),  # optional ?date=YYYY-MM-DD
     db: Session = Depends(get_db),
     parent: Parent = Depends(get_current_parent),
 ):
     get_owned_kid(db, kid_id, parent)
-    query = (
-        select(models.Homework)
-        .where(models.Homework.kid_id == kid_id)
-        .order_by(models.Homework.id.desc())  # newest first
+    query = select(models.Homework).where(models.Homework.kid_id == kid_id)
+    if day is not None:
+        query = query.where(models.Homework.assigned_date == day)
+    return db.scalars(query.order_by(models.Homework.id.desc())).all()  # newest first
+
+
+# ----- New: one chat and one summary per kid per day -----
+
+
+@app.get("/kids/{kid_id}/chat", response_model=list[MessageRead])
+def list_day_messages(
+    kid_id: int,
+    day: date | None = Query(default=None, alias="date"),
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    get_owned_kid(db, kid_id, parent)
+    return day_messages(db, kid_id, resolve_day(day))
+
+
+@app.post("/kids/{kid_id}/chat", response_model=ChatResponse)
+def day_chat(
+    kid_id: int,
+    req: DayChatRequest,
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    kid = get_owned_kid(db, kid_id, parent)
+    day = resolve_day(req.chat_date)
+
+    homework = homework_for_day(db, kid.id, day)
+    if not homework:
+        raise HTTPException(status_code=400, detail="No homework posted for this day")
+
+    # Save the kid's message first
+    db.add(models.ChatMessage(kid_id=kid.id, chat_date=day, role="user", content=req.content))
+    db.commit()
+
+    history = day_messages(db, kid.id, day)
+    reply = tutor_reply(
+        [{"role": m.role, "content": m.content} for m in history],
+        age=kid.age,
+        name=kid.name,
+        grade=kid.grade,
+        homework=homework_dicts(homework),
     )
-    return db.scalars(query).all()
+
+    db.add(models.ChatMessage(kid_id=kid.id, chat_date=day, role="assistant", content=reply))
+    db.commit()
+    return {"reply": reply}
+
+
+@app.post("/kids/{kid_id}/summary", response_model=SummaryRead, status_code=201)
+def create_day_summary(
+    kid_id: int,
+    day: date | None = Query(default=None, alias="date"),
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    kid = get_owned_kid(db, kid_id, parent)
+    day = resolve_day(day)
+
+    history = day_messages(db, kid.id, day)
+    if not history:
+        raise HTTPException(status_code=400, detail="No conversation yet for this day")
+
+    content = summarize_session(
+        kid_name=kid.name,
+        age=kid.age,
+        grade=kid.grade,
+        homework=homework_dicts(homework_for_day(db, kid.id, day)),
+        messages=[{"role": m.role, "content": m.content} for m in history],
+    )
+    summary = models.Summary(kid_id=kid.id, summary_date=day, content=content)
+    db.add(summary)
+    db.commit()
+    db.refresh(summary)
+    return summary
+
+
+@app.get("/kids/{kid_id}/summary", response_model=SummaryRead)
+def get_day_summary(
+    kid_id: int,
+    day: date | None = Query(default=None, alias="date"),
+    db: Session = Depends(get_db),
+    parent: Parent = Depends(get_current_parent),
+):
+    get_owned_kid(db, kid_id, parent)
+    summary = db.scalars(
+        select(models.Summary)
+        .where(models.Summary.kid_id == kid_id, models.Summary.summary_date == resolve_day(day))
+        .order_by(models.Summary.id.desc())
+    ).first()
+    if summary is None:
+        raise HTTPException(status_code=404, detail="No summary yet")
+    return summary
+
+
+# ----- Old per-homework endpoints (kept until the front end switches over in 31d) -----
 
 
 @app.post("/chat", response_model=ChatResponse)
@@ -278,7 +408,6 @@ def chat(
     hw = get_owned_homework(db, req.homework_id, parent)
     kid = db.get(models.Kid, hw.kid_id)
 
-    # Save the kid's message first
     db.add(
         models.ChatMessage(
             homework_id=hw.id,
@@ -290,7 +419,6 @@ def chat(
     )
     db.commit()
 
-    # Rebuild the full conversation from the database
     history = db.scalars(
         select(models.ChatMessage)
         .where(models.ChatMessage.homework_id == hw.id)
@@ -302,8 +430,7 @@ def chat(
         age=kid.age,
         name=kid.name,
         grade=kid.grade,
-        homework_title=hw.title,
-        homework_details=hw.details,
+        homework=homework_dicts([hw]),
     )
 
     db.add(
@@ -354,8 +481,7 @@ def create_summary(
         kid_name=kid.name,
         age=kid.age,
         grade=kid.grade,
-        homework_title=hw.title,
-        homework_details=hw.details,
+        homework=homework_dicts([hw]),
         messages=[{"role": m.role, "content": m.content} for m in history],
     )
     summary = models.Summary(

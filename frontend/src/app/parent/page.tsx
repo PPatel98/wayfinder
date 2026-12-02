@@ -2,9 +2,9 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import HomeworkCard from "@/components/HomeworkCard";
+import DayCard, { DayHomework } from "@/components/DayCard";
 import Modal from "@/components/Modal";
-import { Homework, KID_MODE_KEY, Kid, todayLocal, useApiFetch } from "@/lib/api";
+import { KID_MODE_KEY, Kid, todayLocal, useApiFetch } from "@/lib/api";
 
 const inputClass =
   "rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 placeholder-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100";
@@ -19,7 +19,7 @@ export default function ParentPage() {
   const [checked, setChecked] = useState(false);
   const [kids, setKids] = useState<Kid[]>([]);
   const [kidId, setKidId] = useState<number | null>(null);
-  const [homework, setHomework] = useState<Homework[]>([]);
+  const [homework, setHomework] = useState<DayHomework[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -34,6 +34,7 @@ export default function ParentPage() {
 
   // New homework form
   const [title, setTitle] = useState("");
+  const [subject, setSubject] = useState("");
   const [details, setDetails] = useState("");
 
   // Parent PIN
@@ -80,7 +81,7 @@ export default function ParentPage() {
         if (!res.ok) throw new Error("failed");
         return res.json();
       })
-      .then((data: Homework[]) => setHomework(data))
+      .then((data: DayHomework[]) => setHomework(data))
       .catch(() => setError("Could not load homework."));
   }, [kidId, apiFetch, ready]);
 
@@ -160,14 +161,16 @@ export default function ParentPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: title.trim(),
+          subject: subject.trim() || null,
           details: details.trim() || null,
           assigned_date: todayLocal(),
         }),
       });
       if (!res.ok) throw new Error("bad request");
-      const hw: Homework = await res.json();
-      setHomework([hw, ...homework]); // newest first
+      const hw: DayHomework = await res.json();
+      setHomework([hw, ...homework]);
       setTitle("");
+      setSubject("");
       setDetails("");
     } catch {
       setError("Could not save the homework.");
@@ -175,6 +178,11 @@ export default function ParentPage() {
   }
 
   const selectedKid = kids.find((k) => k.id === kidId);
+
+  // Group homework by day, newest day first; items within a day in the order posted
+  const days = Array.from(new Set(homework.map((h) => h.assigned_date))).sort((a, b) =>
+    b.localeCompare(a),
+  );
 
   if (!checked) return null;
 
@@ -253,7 +261,7 @@ export default function ParentPage() {
               className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
             >
               <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
-                New homework
+                Add today&apos;s homework
               </h2>
               <input
                 value={title}
@@ -262,6 +270,21 @@ export default function ParentPage() {
                 required
                 className={`${inputClass} w-full`}
               />
+              <input
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+                list="subject-options"
+                placeholder="Subject (optional), for example Math"
+                className={`${inputClass} w-full`}
+              />
+              <datalist id="subject-options">
+                <option value="Math" />
+                <option value="Reading" />
+                <option value="Writing" />
+                <option value="Spelling" />
+                <option value="Science" />
+                <option value="Social studies" />
+              </datalist>
               <textarea
                 value={details}
                 onChange={(e) => setDetails(e.target.value)}
@@ -270,21 +293,32 @@ export default function ParentPage() {
                 className={`${inputClass} w-full`}
               />
               <button type="submit" className={`${primaryBtn} w-full`}>
-                Post homework for {selectedKid?.name}
+                Add for {selectedKid?.name}
               </button>
+              <p className="text-xs text-slate-400">
+                Add one item per assignment. {selectedKid?.name} can ask about any of
+                today&apos;s items in one chat.
+              </p>
             </form>
           </aside>
 
-          {/* Right: homework and summaries */}
+          {/* Right: one card per day, with that day's homework and summary */}
           <section>
             <h2 className="mb-3 text-lg font-semibold text-slate-800">
               {selectedKid?.name}&apos;s homework and summaries
             </h2>
             <ul className="space-y-3">
-              {homework.map((hw) => (
-                <HomeworkCard key={hw.id} hw={hw} />
+              {days.map((day) => (
+                <DayCard
+                  key={`${kidId}-${day}`}
+                  kidId={kidId as number}
+                  date={day}
+                  items={homework
+                    .filter((h) => h.assigned_date === day)
+                    .sort((a, b) => a.id - b.id)}
+                />
               ))}
-              {homework.length === 0 && (
+              {days.length === 0 && (
                 <li className="text-slate-500">No homework posted yet.</li>
               )}
             </ul>
