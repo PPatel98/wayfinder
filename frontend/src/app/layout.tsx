@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import { ClerkProvider, Show, SignInButton, UserButton } from '@clerk/nextjs'
+import { ClerkProvider, Show, UserButton } from "@clerk/nextjs";
 import { Suspense } from "react";
 
 const geistSans = Geist({
@@ -35,9 +35,6 @@ export default function RootLayout({
             </span>
             <div className="flex items-center gap-3">
               <Suspense>
-                <Show when="signed-out">
-                  <SignInButton />
-                </Show>
                 <Show when="signed-in">
                   <UserButton />
                 </Show>

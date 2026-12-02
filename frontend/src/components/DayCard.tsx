@@ -6,6 +6,34 @@ import { Homework, Summary, todayLocal, useApiFetch } from "@/lib/api";
 
 export type DayHomework = Homework & { subject?: string | null };
 
+const SUMMARY_HEADINGS = [
+  "what they worked on",
+  "what went well",
+  "where they struggled",
+  "suggested next step",
+];
+
+// Shows the summary text, with the four section headings in bold
+function SummaryText({ text }: { text: string }) {
+  return (
+    <div className="space-y-1">
+      {text.split("\n").map((line, i) => {
+        const trimmed = line.trim();
+        if (!trimmed) return null;
+        const clean = trimmed.replace(/[*:]/g, "").trim().toLowerCase();
+        if (SUMMARY_HEADINGS.includes(clean)) {
+          return (
+            <p key={i} className="pt-3 font-semibold text-brand-900 first:pt-0">
+              {trimmed.replace(/[*:]/g, "").trim()}
+            </p>
+          );
+        }
+        return <p key={i}>{trimmed}</p>;
+      })}
+    </div>
+  );
+}
+
 // "2026-11-20" -> "Friday, Nov 20" (or "Today, Friday, Nov 20")
 function prettyDate(iso: string) {
   const [y, m, d] = iso.split("-").map(Number);
@@ -97,8 +125,8 @@ export default function DayCard({
 
       {summary && (
         <div className="mt-3 rounded-xl bg-brand-50 p-3 text-sm text-slate-800">
-          <p className="whitespace-pre-wrap">{summary.content}</p>
-          <p className="mt-2 text-xs text-slate-400">
+          <SummaryText text={summary.content} />
+          <p className="mt-3 text-xs text-slate-400">
             Written {new Date(summary.created_at).toLocaleString()}
           </p>
         </div>
