@@ -279,7 +279,15 @@ def chat(
     kid = db.get(models.Kid, hw.kid_id)
 
     # Save the kid's message first
-    db.add(models.ChatMessage(homework_id=hw.id, role="user", content=req.content))
+    db.add(
+        models.ChatMessage(
+            homework_id=hw.id,
+            kid_id=kid.id,
+            chat_date=hw.assigned_date,
+            role="user",
+            content=req.content,
+        )
+    )
     db.commit()
 
     # Rebuild the full conversation from the database
@@ -298,7 +306,15 @@ def chat(
         homework_details=hw.details,
     )
 
-    db.add(models.ChatMessage(homework_id=hw.id, role="assistant", content=reply))
+    db.add(
+        models.ChatMessage(
+            homework_id=hw.id,
+            kid_id=kid.id,
+            chat_date=hw.assigned_date,
+            role="assistant",
+            content=reply,
+        )
+    )
     db.commit()
     return {"reply": reply}
 
@@ -342,7 +358,12 @@ def create_summary(
         homework_details=hw.details,
         messages=[{"role": m.role, "content": m.content} for m in history],
     )
-    summary = models.Summary(homework_id=hw.id, content=content)
+    summary = models.Summary(
+        homework_id=hw.id,
+        kid_id=kid.id,
+        summary_date=hw.assigned_date,
+        content=content,
+    )
     db.add(summary)
     db.commit()
     db.refresh(summary)

@@ -5,6 +5,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
 
+
 class Parent(Base):
     __tablename__ = "parents"
 
@@ -15,7 +16,8 @@ class Parent(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     email: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
-    
+
+
 class ApprovedEmail(Base):
     __tablename__ = "approved_emails"
 
@@ -24,6 +26,7 @@ class ApprovedEmail(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
 
 class Kid(Base):
     __tablename__ = "kids"
@@ -44,30 +47,37 @@ class Homework(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     kid_id: Mapped[int] = mapped_column(ForeignKey("kids.id"))
     title: Mapped[str] = mapped_column(String(200))
+    subject: Mapped[str | None] = mapped_column(String(50), nullable=True)
     details: Mapped[str | None] = mapped_column(Text)
     assigned_date: Mapped[date] = mapped_column(Date, server_default=func.current_date())
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
-    
+
+
 class ChatMessage(Base):
     __tablename__ = "messages"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    homework_id: Mapped[int] = mapped_column(ForeignKey("homework.id"))
+    # homework_id is only kept for old messages; new chats belong to a kid and a day
+    homework_id: Mapped[int | None] = mapped_column(ForeignKey("homework.id"), nullable=True)
+    kid_id: Mapped[int] = mapped_column(ForeignKey("kids.id"), index=True)
+    chat_date: Mapped[date] = mapped_column(Date, index=True)
     role: Mapped[str] = mapped_column(String(20))  # "user" or "assistant"
     content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
 
+
 class Summary(Base):
     __tablename__ = "summaries"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    homework_id: Mapped[int] = mapped_column(ForeignKey("homework.id"))
+    homework_id: Mapped[int | None] = mapped_column(ForeignKey("homework.id"), nullable=True)
+    kid_id: Mapped[int] = mapped_column(ForeignKey("kids.id"), index=True)
+    summary_date: Mapped[date] = mapped_column(Date, index=True)
     content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
-

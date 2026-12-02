@@ -7,18 +7,35 @@ import { KID_MODE_KEY, useApiFetch } from "@/lib/api";
 
 type Message = { role: "user" | "assistant"; content: string };
 type Kid = { id: number; name: string; age: number; grade: string | null };
-type Homework = { id: number; title: string; details: string | null };
+type Homework = {
+  id: number;
+  title: string;
+  details: string | null;
+  assigned_date: string;
+};
+
+// "2026-11-20" -> "Nov 20"
+function shortDate(iso: string) {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+}
 
 export default function KidPage() {
   const router = useRouter();
   const { apiFetch, ready } = useApiFetch();
   const [kidId, setKidId] = useState<number | null>(null);
   const [kid, setKid] = useState<Kid | null>(null);
-  const [homework, setHomework] = useState<Homework | null>(null);
+  const [homeworkList, setHomeworkList] = useState<Homework[]>([]);
+  const [homeworkId, setHomeworkId] = useState<number | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  const homework = homeworkList.find((h) => h.id === homeworkId) ?? null;
 
   // Parent exit
   const [exiting, setExiting] = useState(false);
@@ -32,7 +49,7 @@ export default function KidPage() {
     else setKidId(Number(stored));
   }, [router]);
 
-  // Load the kid, then their newest homework and saved chat
+  // Load the kid and their homework list; start on the newest homework
   useEffect(() => {
     if (kidId === null || !ready) return;
     let cancelled = false;
@@ -47,18 +64,12 @@ export default function KidPage() {
       const k: Kid = await kRes.json();
 
       const hwRes = await apiFetch(`/kids/${kidId}/homework`);
-      const hwList: Homework[] = await hwRes.json();
-      const hw = hwList[0] ?? null; // newest first
+      const hwList: Homework[] = await hwRes.json(); // newest first
 
-      let saved: Message[] = [];
-      if (hw) {
-        const mRes = await apiFetch(`/homework/${hw.id}/messages`);
-        saved = await mRes.json();
-      }
       if (!cancelled) {
         setKid(k);
-        setHomework(hw);
-        setMessages(saved);
+        setHomeworkList(hwList);
+        setHomeworkId(hwList[0]?.id ?? null);
       }
     }
 
@@ -68,10 +79,34 @@ export default function KidPage() {
     };
   }, [kidId, apiFetch, ready, router]);
 
+  // Load the saved chat whenever the selected homework changes
+  useEffect(() => {
+    if (homeworkId === null || !ready) return;
+    let cancelled = false;
+
+    apiFetch(`/homework/${homeworkId}/messages`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((saved: Message[]) => {
+        if (!cancelled) setMessages(saved);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [homeworkId, apiFetch, ready]);
+
   // Keep the newest message in view
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
+
+  function pickHomework(id: number) {
+    if (id === homeworkId || loading) return;
+    setMessages([]);
+    setInput("");
+    setHomeworkId(id);
+  }
 
   async function send() {
     const text = input.trim();
@@ -175,13 +210,36 @@ export default function KidPage() {
         </form>
       )}
 
-      {kid && homework && (
-        <div className="mb-3 rounded-xl border border-brand-100 bg-brand-50 p-3 text-sm text-brand-900">
-          <span className="font-semibold">Today&apos;s homework:</span> {homework.title}
+      {kid && homeworkList.length > 0 && (
+        <div className="mb-3">
+          <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
+            Pick your homework
+          </p>
+          <div className="flex gap-2 overflow-x-auto pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {homeworkList.slice(0, 14).map((h) => (
+              <button
+                key={h.id}
+                onClick={() => pickHomework(h.id)}
+                className={`shrink-0 rounded-full px-4 py-1.5 text-sm font-medium ${
+                  h.id === homeworkId
+                    ? "bg-brand-600 text-white"
+                    : "border border-slate-300 bg-white text-slate-700"
+                }`}
+              >
+                {h.title} · {shortDate(h.assigned_date)}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
-      {kid && !homework && (
+      {kid && homework && homework.details && (
+        <div className="mb-3 rounded-xl border border-brand-100 bg-brand-50 p-3 text-sm text-brand-900">
+          <span className="font-semibold">About this homework:</span> {homework.details}
+        </div>
+      )}
+
+      {kid && homeworkList.length === 0 && (
         <p className="text-slate-500">No homework yet. Ask a parent to add some.</p>
       )}
 
