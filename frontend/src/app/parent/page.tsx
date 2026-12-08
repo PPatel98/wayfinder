@@ -191,7 +191,7 @@ export default function ParentPage() {
     <main className="mx-auto w-full max-w-screen-2xl px-4 pb-10">
       {/* Top bar */}
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold text-slate-800">Parent dashboard</h1>
+        <h1 className="text-2xl font-bold text-slate-800">Parent Dashboard</h1>
         <div className="flex gap-2">
           <button onClick={() => setKidOpen(true)} className={secondaryBtn}>
             + Add kid
@@ -332,7 +332,7 @@ export default function ParentPage() {
           </section>
         </div>
       )}
-      
+
       {linkOpen && selectedKid && (
         <KidLinkModal kid={selectedKid} onClose={() => setLinkOpen(false)} />
       )}
