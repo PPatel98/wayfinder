@@ -4,8 +4,9 @@ from clerk_backend_api import AuthenticateRequestOptions, authenticate_request
 from fastapi import HTTPException, Request
 from clerk_backend_api import Clerk
 
-AUTHORIZED_PARTIES = ["http://localhost:3000"]
-
+AUTHORIZED_PARTIES = [
+    o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "http://localhost:3000").split(",")
+]
 
 def require_user(request: Request) -> str:
     """Returns the caller's Clerk user ID, or rejects with 401."""
