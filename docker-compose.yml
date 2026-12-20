@@ -4,10 +4,10 @@ services:
     container_name: wayfinder-db
     environment:
       POSTGRES_USER: wayfinder
-      POSTGRES_PASSWORD: wayfinder_dev
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the .env file}
       POSTGRES_DB: wayfinder
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -21,13 +21,13 @@ services:
     container_name: wayfinder-backend
     env_file: ./backend/.env
     environment:
-      DATABASE_URL: postgresql+psycopg://wayfinder:wayfinder_dev@db:5432/wayfinder
+      DATABASE_URL: postgresql+psycopg://wayfinder:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the .env file}@db:5432/wayfinder
     ports:
       - "8000:8000"
     depends_on:
       db:
         condition: service_healthy
-  
+
   frontend:
     build: ./frontend
     container_name: wayfinder-frontend
