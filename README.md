@@ -4,11 +4,7 @@ A homework tutor for kids that guides with questions and never hands over the fi
 
 Parents post each day's homework. Kids chat with the tutor about any of it, in one chat per day. Parents read a short daily summary of what their kid worked on, where they struggled, and what to try next.
 
-![Parent dashboard](docs/screenshots/parent.png)
-![Kid chat](docs/screenshots/kid-chat.png)
-![Daily summary](docs/screenshots/summary.png)
-
-> The hosted version is invite-only, so screenshots are included above. You can run your own copy with the steps below.
+> The hosted version is invite-only. You can run your own copy with the steps below.
 
 ## Features
 
